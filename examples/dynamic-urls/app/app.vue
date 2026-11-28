@@ -18,7 +18,7 @@
     <p>
       <a href="/sitemap.xml">View Sitemap</a>
     </p>
-    <p>Dynamic URLs are generated via server/api/_sitemap-urls.ts.</p>
+    <p>Dynamic URLs are generated via server/api/__sitemap__/urls.ts.</p>
     <NuxtPage />
   </div>
 </template>
