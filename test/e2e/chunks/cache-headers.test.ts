@@ -66,6 +66,19 @@ describe('chunked sitemap caching with headers', () => {
     expect(response.headers.get('X-Sitemap-Cache-Remaining')).toBeDefined()
   })
 
+  it('should report the cache entry build time on cache hits', async () => {
+    for (const path of ['/sitemap_index.xml', '/__sitemap__/0.xml']) {
+      const first = await fetch(path)
+      await new Promise(resolve => setTimeout(resolve, 50))
+      const second = await fetch(path)
+
+      const generated = first.headers.get('X-Sitemap-Generated')
+      expect(second.headers.get('X-Sitemap-Generated')).toBe(generated)
+      expect(second.headers.get('X-Sitemap-Cache-Expires')).toBe(first.headers.get('X-Sitemap-Cache-Expires'))
+      expect(new Date(second.headers.get('X-Sitemap-Cache-Expires')!).getTime() - new Date(generated!).getTime()).toBe(900_000)
+    }
+  })
+
   it('should properly generate chunked sitemaps in index', async () => {
     const response = await fetch('/sitemap_index.xml')
 

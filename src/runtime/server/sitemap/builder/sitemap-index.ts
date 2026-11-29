@@ -20,7 +20,7 @@ const buildSitemapIndexCached = defineSitemapCachedFunction(
   { name: 'sitemap:index' },
 )
 
-async function buildSitemapIndexInternal(resolvers: NitroUrlResolvers, runtimeConfig: ModuleRuntimeConfig, nitro?: NitroApp): Promise<{ entries: SitemapIndexEntry[], failedSources: Array<{ url: string, error: string }> }> {
+async function buildSitemapIndexInternal(resolvers: NitroUrlResolvers, runtimeConfig: ModuleRuntimeConfig, nitro?: NitroApp): Promise<{ entries: SitemapIndexEntry[], failedSources: Array<{ url: string, error: string }>, generatedAt: number }> {
   const {
     sitemaps,
     autoLastmod,
@@ -117,7 +117,7 @@ async function buildSitemapIndexInternal(resolvers: NitroUrlResolvers, runtimeCo
     }))
   }
 
-  return { entries, failedSources: allFailedSources }
+  return { entries, failedSources: allFailedSources, generatedAt: Date.now() }
 }
 
 export async function buildSitemapIndex(resolvers: NitroUrlResolvers, runtimeConfig: ModuleRuntimeConfig, nitro?: NitroApp) {

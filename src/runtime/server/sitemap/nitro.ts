@@ -210,7 +210,7 @@ async function buildSitemapRenderPlan(event: RequestEvent, definition: SitemapDe
         urls: failedSources.map(f => f.url),
       }
     : undefined
-  return { errorInfo, sitemapName, urls }
+  return { errorInfo, sitemapName, urls, generatedAt: Date.now() }
 }
 
 export async function renderSitemapOutput(
@@ -262,7 +262,8 @@ async function buildSitemapXml(event: RequestEvent, definition: SitemapDefinitio
 
   const ctx = { sitemap, sitemapName, event }
   await useNitroApp().hooks.callHook('sitemap:output', ctx)
-  return ctx.sitemap
+  // Returned with the XML so a cache hit reports when the entry was built, not when it was served.
+  return { xml: ctx.sitemap, generatedAt: Date.now() }
 }
 
 function sitemapKeyParts(_event: RequestEvent, definition: SitemapDefinition) {
@@ -277,18 +278,25 @@ const buildSitemapRenderPlanCached = import.meta._sitemapStreaming
   : buildSitemapRenderPlan
 
 // Create cached function for building sitemap XML
-const buildSitemapXmlCached = defineSitemapCachedFunction(buildSitemapXml, { name: 'sitemap:xml', keyParts: sitemapKeyParts })
+const buildSitemapXmlCached = defineSitemapCachedFunction(buildSitemapXml, {
+  name: 'sitemap:xml',
+  keyParts: sitemapKeyParts,
+  // Entries written before `generatedAt` existed are plain XML strings. Rebuild them.
+  validate: entry => typeof entry.value === 'object' && entry.value !== null,
+})
 
-export function setSitemapResponseHeaders(event: RequestEvent, runtimeConfig: ModuleRuntimeConfig) {
+// `generatedAt` is when the served output was built (ms since epoch). For a cache hit that is the
+// cache entry's build time, so the debug headers show its real age and expiry.
+export function setSitemapResponseHeaders(event: RequestEvent, runtimeConfig: ModuleRuntimeConfig, generatedAt: number = Date.now()) {
   event.res.headers.set('Content-Type', 'text/xml; charset=UTF-8')
   if (runtimeConfig.cacheMaxAgeSeconds) {
     event.res.headers.set('Cache-Control', `public, max-age=${runtimeConfig.cacheMaxAgeSeconds}, s-maxage=${runtimeConfig.cacheMaxAgeSeconds}, stale-while-revalidate=3600`)
-    const now = new Date()
-    event.res.headers.set('X-Sitemap-Generated', now.toISOString())
+    event.res.headers.set('X-Sitemap-Generated', new Date(generatedAt).toISOString())
     event.res.headers.set('X-Sitemap-Cache-Duration', `${runtimeConfig.cacheMaxAgeSeconds}s`)
-    const expiryTime = new Date(now.getTime() + (runtimeConfig.cacheMaxAgeSeconds * 1000))
-    event.res.headers.set('X-Sitemap-Cache-Expires', expiryTime.toISOString())
-    const remainingSeconds = Math.floor((expiryTime.getTime() - now.getTime()) / 1000)
+    const expiresAt = generatedAt + (runtimeConfig.cacheMaxAgeSeconds * 1000)
+    event.res.headers.set('X-Sitemap-Cache-Expires', new Date(expiresAt).toISOString())
+    // A stale entry served while SWR revalidates is already past its expiry.
+    const remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))
     event.res.headers.set('X-Sitemap-Cache-Remaining', `${remainingSeconds}s`)
   }
   else {
@@ -308,10 +316,13 @@ export async function createSitemap(event: RequestEvent, definition: SitemapDefi
   // the finalized render plan instead and serializes those resolved URLs on demand.
   const shouldCache = !import.meta.dev && !import.meta.prerender && typeof runtimeConfig.cacheMaxAgeSeconds === 'number' && runtimeConfig.cacheMaxAgeSeconds > 0
   let xml: string | ReadableStream<Uint8Array>
+  let generatedAt: number | undefined
   if (shouldStream) {
-    const { errorInfo, sitemapName, urls } = shouldCache
+    const plan = shouldCache
       ? await buildSitemapRenderPlanCached(event, definition, resolvers, runtimeConfig)
       : await buildSitemapRenderPlan(event, definition, resolvers, runtimeConfig)
+    const { errorInfo, sitemapName, urls } = plan
+    generatedAt = plan.generatedAt
     xml = await renderSitemapOutput(
       useNitroApp(),
       event,
@@ -323,11 +334,13 @@ export async function createSitemap(event: RequestEvent, definition: SitemapDefi
     )
   }
   else {
-    xml = shouldCache
+    const built = shouldCache
       ? await buildSitemapXmlCached(event, definition, resolvers, runtimeConfig)
       : await buildSitemapXml(event, definition, resolvers, runtimeConfig)
+    xml = built.xml
+    generatedAt = built.generatedAt
   }
 
-  setSitemapResponseHeaders(event, runtimeConfig)
+  setSitemapResponseHeaders(event, runtimeConfig, generatedAt)
   return import.meta._sitemapCompression ? compressSitemapOutput(event, xml, true) : xml
 }
