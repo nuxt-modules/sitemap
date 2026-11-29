@@ -69,6 +69,8 @@
     "release": "pnpm build && bumpp -x \"npx changelogen --output=CHANGELOG.md\"",
     "release:sitemapd": "pnpm --filter sitemapd release",
     "test": "pnpm --filter sitemapd test && vitest run && pnpm run test:attw && pnpm run test:nuxt5",
+    "test:unit:affected": "vitest run --project unit --reporter=dot --silent=passed-only --since-last-run --passWithNoTests",
+    "test:unit:failed": "vitest run --project unit --reporter=agent --last-failed --passWithNoTests",
     "test:unit": "vitest --project=unit",
     "test:nuxt5": "pnpm build && pnpm --dir test/fixtures/nuxt5 install --frozen-lockfile && pnpm --dir test/fixtures/nuxt5 test",
     "test:attw": "attw --pack && pnpm --filter sitemapd test:attw",

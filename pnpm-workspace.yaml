@@ -155,7 +155,7 @@ catalog:
   ultrahtml: ^1.7.0
   unbuild: ^3.6.1
   valibot: ^1.5.0
-  vitest: ^5.1.1
+  vitest: ^5.1.2
   vue: ^3.5.46
   vue-tsc: ^3.3.14
   zod: ^4.6.7
