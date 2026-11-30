@@ -266,8 +266,8 @@ const totalProductionWarnings = computed(() =>
                     v-for="(w, wi) in sitemap.warnings"
                     :key="wi"
                   >
-                    <template v-if="w.context?.url">
-                      <code>{{ w.context.url }}</code>:
+                    <template v-if="typeof w.value === 'string'">
+                      <code>{{ w.value }}</code>:
                     </template>
                     {{ w.message }}
                   </li>
