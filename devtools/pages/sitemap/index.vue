@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SitemapDefinition, SitemapSourceResolved } from '../../lib/sitemap/types'
 import { isProductionMode, productionUrl } from 'nuxtseo-layer-devtools/composables/state'
-import { joinURL } from 'ufo'
+import { withLeadingSlash, withoutLeadingSlash } from 'ufo'
 import { computed } from 'vue'
 import Source from '../../components/sitemap/Source.vue'
 import { data, productionData, productionLoading, productionRemoteDebugData, refreshProductionData } from '../../lib/sitemap/state'
@@ -14,20 +14,16 @@ function resolveSitemapOrigin() {
   return data.value?.nitroOrigin || ''
 }
 
-function resolveSitemapPath(sitemapName: string) {
-  const source = productionRemoteDebugData.value || data.value
-  if (!source)
-    return ''
-  const prefix = source.runtimeConfig?.sitemapsPathPrefix || ''
-  if (sitemapName === 'sitemap' || sitemapName === 'sitemap.xml')
-    return '/sitemap.xml'
-  if (sitemapName === 'index')
-    return '/sitemap_index.xml'
-  return joinURL('/', prefix, `${sitemapName}-sitemap.xml`)
+// The module already resolves each sitemap's route (prefix, baseURL and custom `sitemapName`
+// included): `_route` for multi sitemaps and the index, `route` for a single sitemap.
+// The `chunks` entry for `sitemaps: true` has no route of its own.
+function resolveSitemapPath(sitemap: SitemapDefinition) {
+  const route = sitemap._route || (sitemap as SitemapDefinition & { route?: string }).route
+  return route ? withLeadingSlash(route) : ''
 }
 
-function resolveSitemapUrl(sitemapName: string) {
-  return `${resolveSitemapOrigin()}${resolveSitemapPath(sitemapName).replace(/^\//, '')}`
+function resolveSitemapUrl(sitemap: SitemapDefinition) {
+  return `${resolveSitemapOrigin()}${withoutLeadingSlash(resolveSitemapPath(sitemap))}`
 }
 
 function resolveSitemapOptions(definition: SitemapDefinition) {
@@ -110,21 +106,28 @@ const totalProductionWarnings = computed(() =>
             <div class="flex items-center gap-2">
               <span class="font-semibold">{{ sitemap.sitemapName }}</span>
               <a
+                v-if="resolveSitemapPath(sitemap)"
                 target="_blank"
-                :href="resolveSitemapUrl(sitemap.sitemapName)"
+                :href="resolveSitemapUrl(sitemap)"
                 class="link-external text-xs font-mono text-[var(--color-text-muted)]"
               >
-                {{ resolveSitemapPath(sitemap.sitemapName) }}
+                {{ resolveSitemapPath(sitemap) }}
               </a>
               <UIcon
                 v-if="(sitemap.sources || []).some(s => typeof s !== 'string' && 'error' in s && !!s.error)"
                 name="carbon:warning"
                 class="text-red-500"
+                role="img"
+                aria-label="Some sources failed to load"
+                title="Some sources failed to load"
               />
               <UIcon
                 v-else-if="(sitemap.sources || []).some(s => typeof s !== 'string' && '_urlWarnings' in s && s._urlWarnings?.length)"
                 name="carbon:warning-alt"
                 class="text-amber-500"
+                role="img"
+                aria-label="Some URLs have validation warnings"
+                title="Some URLs have validation warnings"
               />
             </div>
           </template>
@@ -220,11 +223,17 @@ const totalProductionWarnings = computed(() =>
                 v-if="sitemap.error"
                 name="carbon:warning"
                 class="text-red-500"
+                role="img"
+                aria-label="Sitemap failed to load"
+                title="Sitemap failed to load"
               />
               <UIcon
                 v-else-if="sitemap.warnings.length"
                 name="carbon:warning-alt"
                 class="text-amber-500"
+                role="img"
+                aria-label="Sitemap has validation warnings"
+                title="Sitemap has validation warnings"
               />
             </div>
           </template>
@@ -293,21 +302,28 @@ const totalProductionWarnings = computed(() =>
           <div class="flex items-center gap-2">
             <span class="font-semibold">{{ sitemap.sitemapName }}</span>
             <a
+              v-if="resolveSitemapPath(sitemap)"
               target="_blank"
-              :href="resolveSitemapUrl(sitemap.sitemapName)"
+              :href="resolveSitemapUrl(sitemap)"
               class="link-external text-xs font-mono text-[var(--color-text-muted)]"
             >
-              {{ resolveSitemapPath(sitemap.sitemapName) }}
+              {{ resolveSitemapPath(sitemap) }}
             </a>
             <UIcon
               v-if="(sitemap.sources || []).some(s => typeof s !== 'string' && 'error' in s && !!s.error)"
               name="carbon:warning"
               class="text-red-500"
+              role="img"
+              aria-label="Some sources failed to load"
+              title="Some sources failed to load"
             />
             <UIcon
               v-else-if="(sitemap.sources || []).some(s => typeof s !== 'string' && '_urlWarnings' in s && s._urlWarnings?.length)"
               name="carbon:warning-alt"
               class="text-amber-500"
+              role="img"
+              aria-label="Some URLs have validation warnings"
+              title="Some URLs have validation warnings"
             />
           </div>
         </template>
