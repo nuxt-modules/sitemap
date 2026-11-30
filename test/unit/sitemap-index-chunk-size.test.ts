@@ -86,3 +86,34 @@ describe('sitemap index with automatic chunking', () => {
     expect(entries).toHaveLength(5)
   })
 })
+
+// Mirrors the runtime config module.ts builds for a named sitemap with both options set.
+function createNamedRuntimeConfig(chunks: number, chunkSize: number) {
+  return {
+    sitemapsPathPrefix: '/__sitemap__/',
+    autoLastmod: false,
+    defaultSitemapsChunkSize: 1000,
+    sitemaps: {
+      posts: { sitemapName: 'posts', chunks, chunkSize, _isChunking: true, _chunkSize: chunkSize },
+    },
+  } as unknown as ModuleRuntimeConfig
+}
+
+describe('sitemap index with a named sitemap setting both chunks and chunkSize', () => {
+  it.each([
+    { chunks: 400, chunkSize: 1000 },
+    { chunks: 1000, chunkSize: 400 },
+  ])('lists exactly the chunks the child sitemap handler serves (chunks: $chunks, chunkSize: $chunkSize)', async ({ chunks, chunkSize }) => {
+    const runtimeConfig = createNamedRuntimeConfig(chunks, chunkSize)
+    const { entries } = await buildSitemapIndex(createResolvers(), runtimeConfig)
+
+    // chunkSize takes precedence over a numeric chunks value
+    expect(entries).toHaveLength(Math.ceil(urls.length / chunkSize))
+
+    const chunkLengths = entries.map(entry =>
+      sliceUrlsForChunk(urls, entry._sitemapName!, runtimeConfig.sitemaps, runtimeConfig.defaultSitemapsChunkSize || undefined).length,
+    )
+    expect(chunkLengths.every(length => length > 0)).toBe(true)
+    expect(chunkLengths.reduce((total, length) => total + length, 0)).toBe(urls.length)
+  })
+})

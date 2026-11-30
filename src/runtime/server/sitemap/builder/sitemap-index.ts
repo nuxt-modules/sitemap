@@ -7,7 +7,7 @@ import type {
 import { joinURL } from 'ufo'
 import { defineSitemapCachedFunction } from '../../cache'
 import { normaliseDate } from '../urlset/normalise'
-import { parseChunkInfo } from '../utils/chunk'
+import { parseChunkInfo, resolveChunkSize } from '../utils/chunk'
 import { getResolvedSitemapUrls } from './sitemap'
 
 type NitroApp = ReturnType<typeof import('#nuxtseo/nitro').useNitroApp>
@@ -45,7 +45,7 @@ async function buildSitemapIndexInternal(resolvers: NitroUrlResolvers, runtimeCo
     if (sitemapConfig.chunks || sitemapConfig._isChunking) {
       // Mark as chunking for later processing
       sitemapConfig._isChunking = true
-      sitemapConfig._chunkSize = sitemapConfig.chunkSize || (typeof sitemapConfig.chunks === 'number' ? sitemapConfig.chunks : (defaultSitemapsChunkSize || 1000))
+      sitemapConfig._chunkSize = resolveChunkSize(sitemapConfig, defaultSitemapsChunkSize || 1000)
     }
     else {
       // A hook may register chunk names (name-<index>) as standalone definitions while the base
