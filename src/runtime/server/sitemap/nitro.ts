@@ -16,7 +16,7 @@ import { useNitroApp } from '#nuxtseo/nitro'
 import { getPathRobotConfig } from '#robots/server'
 import { createSitePathResolver, getSiteConfig } from '#site-config/server'
 import { logger, mergeOnKey, robotsBlocksIndexing, splitForLocales } from '../../utils-pure'
-import { defineSitemapCachedFunction } from '../cache'
+import { defineSitemapCachedFunction, hasGeneratedAt, SERVER_CACHE_MAX_AGE } from '../cache'
 import { buildSitemapUrls, urlsToXml, urlsToXmlStream } from './builder/sitemap'
 import { compressSitemapOutput } from './compression'
 import { createChunkedXmlStream } from './stream'
@@ -274,7 +274,7 @@ function sitemapKeyParts(_event: RequestEvent, definition: SitemapDefinition) {
 // full-response allocation. Cache the finalized URL plan instead, then serialize
 // and optionally compress it as a pull-driven stream for each response.
 const buildSitemapRenderPlanCached = import.meta._sitemapStreaming
-  ? defineSitemapCachedFunction(buildSitemapRenderPlan, { name: 'sitemap:render-plan', keyParts: sitemapKeyParts })
+  ? defineSitemapCachedFunction(buildSitemapRenderPlan, { name: 'sitemap:render-plan', keyParts: sitemapKeyParts, validate: hasGeneratedAt })
   : buildSitemapRenderPlan
 
 // Create cached function for building sitemap XML
@@ -282,18 +282,20 @@ const buildSitemapXmlCached = defineSitemapCachedFunction(buildSitemapXml, {
   name: 'sitemap:xml',
   keyParts: sitemapKeyParts,
   // Entries written before `generatedAt` existed are plain XML strings. Rebuild them.
-  validate: entry => typeof entry.value === 'object' && entry.value !== null,
+  validate: hasGeneratedAt,
 })
 
 // `generatedAt` is when the served output was built (ms since epoch). For a cache hit that is the
-// cache entry's build time, so the debug headers show its real age and expiry.
+// cache entry's build time, so the debug headers show its real age and expiry. The expiry uses the
+// server cache TTL, which is fixed at build time; `cacheMaxAgeSeconds` from runtime config may be
+// overridden by env vars and only drives Cache-Control.
 export function setSitemapResponseHeaders(event: RequestEvent, runtimeConfig: ModuleRuntimeConfig, generatedAt: number = Date.now()) {
   event.res.headers.set('Content-Type', 'text/xml; charset=UTF-8')
   if (runtimeConfig.cacheMaxAgeSeconds) {
     event.res.headers.set('Cache-Control', `public, max-age=${runtimeConfig.cacheMaxAgeSeconds}, s-maxage=${runtimeConfig.cacheMaxAgeSeconds}, stale-while-revalidate=3600`)
     event.res.headers.set('X-Sitemap-Generated', new Date(generatedAt).toISOString())
-    event.res.headers.set('X-Sitemap-Cache-Duration', `${runtimeConfig.cacheMaxAgeSeconds}s`)
-    const expiresAt = generatedAt + (runtimeConfig.cacheMaxAgeSeconds * 1000)
+    event.res.headers.set('X-Sitemap-Cache-Duration', `${SERVER_CACHE_MAX_AGE}s`)
+    const expiresAt = generatedAt + (SERVER_CACHE_MAX_AGE * 1000)
     event.res.headers.set('X-Sitemap-Cache-Expires', new Date(expiresAt).toISOString())
     // A stale entry served while SWR revalidates is already past its expiry.
     const remainingSeconds = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))

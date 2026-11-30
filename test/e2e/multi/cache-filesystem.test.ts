@@ -115,6 +115,26 @@ describe('multi-sitemap filesystem caching', () => {
     }
   })
 
+  it('should rebuild a persisted index entry that has no build time', async () => {
+    await fetch('/sitemap_index.xml')
+    await new Promise(resolve => setTimeout(resolve, 500))
+
+    // Simulate an entry a persistent store kept from before `generatedAt` was added.
+    const indexDir = path.join(cacheDir, 'sitemap/sitemap/index')
+    for (const file of fs.readdirSync(indexDir)) {
+      const entryPath = path.join(indexDir, file)
+      // eslint-disable-next-line harlanzw/no-test-file-reads -- rewrites a cache entry, does not inspect source
+      const entry = JSON.parse(fs.readFileSync(entryPath, 'utf8'))
+      delete entry.value.generatedAt
+      fs.writeFileSync(entryPath, JSON.stringify(entry))
+    }
+
+    const first = await fetch('/sitemap_index.xml')
+    await new Promise(resolve => setTimeout(resolve, 500))
+    const second = await fetch('/sitemap_index.xml')
+    expect(second.headers.get('X-Sitemap-Generated')).toBe(first.headers.get('X-Sitemap-Generated'))
+  })
+
   it('should respect cache expiration', async () => {
     // Note: This test is conceptual - we can't easily test actual expiration
     // without mocking time or waiting for the cache to expire

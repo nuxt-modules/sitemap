@@ -9,7 +9,8 @@ import { getForwardedHost, getForwardedProtocol } from './request'
 
 // Read at module init: defineCachedFunction takes a static maxAge. Falls back to 10 minutes
 // when caching is disabled in static config (still bypassed at request time by each caller).
-const SERVER_CACHE_MAX_AGE = (staticConfig.cacheMaxAgeSeconds as number | false) || 60 * 10
+// A runtime NUXT_SITEMAP_CACHE_MAX_AGE_SECONDS override changes Cache-Control, not this TTL.
+export const SERVER_CACHE_MAX_AGE = (staticConfig.cacheMaxAgeSeconds as number | false) || 60 * 10
 
 // Site config fills `url` from the request host under this context when no URL is configured.
 const REQUEST_SITE_URL_CONTEXT = 'nitro:init'
@@ -30,6 +31,14 @@ interface SitemapCacheOptions<T, ArgsT extends [RequestEvent, ...any[]]> {
   /** Inputs besides the origin that change the result, such as the sitemap name. */
   keyParts?: (...args: ArgsT) => CacheKeyPart[]
   validate?: (entry: { value?: T }, ...args: ArgsT) => boolean
+}
+
+/**
+ * Rejects entries without a `generatedAt` build time, such as ones a persistent store kept
+ * from before the field existed, so they are rebuilt instead of reporting the request time.
+ */
+export function hasGeneratedAt(entry: { value?: unknown }): boolean {
+  return typeof (entry.value as { generatedAt?: unknown } | undefined)?.generatedAt === 'number'
 }
 
 /**
