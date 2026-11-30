@@ -7,6 +7,12 @@ export interface ChunkInfo {
   chunkSize: number
 }
 
+// `chunkSize` takes precedence over a numeric `chunks` value. The index and the chunk
+// handler must both use this, or the index lists chunks that don't match what is served.
+export function resolveChunkSize(sitemap: SitemapDefinition, defaultChunkSize: number): number {
+  return sitemap.chunkSize || (typeof sitemap.chunks === 'number' ? sitemap.chunks : defaultChunkSize)
+}
+
 export function parseChunkInfo(
   sitemapName: string,
   sitemaps: ModuleRuntimeConfig['sitemaps'],
@@ -33,15 +39,11 @@ export function parseChunkInfo(
       const baseSitemap = sitemaps[baseSitemapName]
 
       if (baseSitemap && (baseSitemap.chunks || baseSitemap._isChunking)) {
-        const chunkSize = typeof baseSitemap.chunks === 'number'
-          ? baseSitemap.chunks
-          : (baseSitemap.chunkSize || defaultChunkSize)
-
         return {
           isChunked: true,
           baseSitemapName,
           chunkIndex: Number(lastPart),
-          chunkSize,
+          chunkSize: resolveChunkSize(baseSitemap, defaultChunkSize),
         }
       }
     }
