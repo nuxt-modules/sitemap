@@ -57,14 +57,10 @@ describe.skipIf(isCI)('multi-sitemap SWR behavior with cache expiration', () => 
 
     // Immediate second request - should be from cache
     const response2 = await fetch('/__sitemap__/pages.xml')
-    const generated2 = response2.headers.get('X-Sitemap-Generated')
 
-    // Timestamps should be very close (within 5ms) since it's cached
-    const time1 = new Date(generated1!).getTime()
-    const time2 = new Date(generated2!).getTime()
-    const diff = Math.abs(time2 - time1)
-    // TODO possibly this is broken
-    expect(diff).toBeLessThanOrEqual(7) // Allow up to 5ms difference for cached response
+    // A cache hit reports the build time of the cached entry, so both headers match exactly
+    expect(response2.headers.get('X-Sitemap-Generated')).toBe(generated1)
+    expect(response2.headers.get('X-Sitemap-Cache-Expires')).toBe(response1.headers.get('X-Sitemap-Cache-Expires'))
 
     const xml = await response2.text()
     expect(xml).toContain('<urlset')

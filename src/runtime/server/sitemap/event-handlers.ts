@@ -23,7 +23,7 @@ export async function sitemapIndexXmlEventHandler(e: RequestEvent) {
   const runtimeConfig = await useResolvedSitemapRuntimeConfig(e)
   const nitro = useNitroApp()
   const resolvers = useNitroUrlResolvers(e)
-  const { entries: sitemaps, failedSources } = await buildSitemapIndex(resolvers, runtimeConfig, nitro)
+  const { entries: sitemaps, failedSources, generatedAt } = await buildSitemapIndex(resolvers, runtimeConfig, nitro)
 
   if (import.meta.prerender) {
     e.res.headers.append(
@@ -50,7 +50,7 @@ export async function sitemapIndexXmlEventHandler(e: RequestEvent) {
     runtimeConfig.debug,
   )
 
-  setSitemapResponseHeaders(e, runtimeConfig)
+  setSitemapResponseHeaders(e, runtimeConfig, generatedAt)
   return import.meta._sitemapCompression ? compressSitemapOutput(e, output, true) : output
 }
 
