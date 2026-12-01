@@ -13,6 +13,14 @@ export function resolveChunkSize(sitemap: SitemapDefinition, defaultChunkSize: n
   return sitemap.chunkSize || (typeof sitemap.chunks === 'number' ? sitemap.chunks : defaultChunkSize)
 }
 
+const CHUNK_INDEX_RE = /^(?:0|[1-9]\d*)$/
+
+// Only the plain decimal form the index emits; `Number()` would also accept `0x1`, `1e0`
+// or `01` and serve the same chunk under several URLs.
+export function parseChunkIndex(s: string | undefined): number | undefined {
+  return s && CHUNK_INDEX_RE.test(s) ? Number(s) : undefined
+}
+
 export function parseChunkInfo(
   sitemapName: string,
   sitemaps: ModuleRuntimeConfig['sitemaps'],
@@ -20,11 +28,12 @@ export function parseChunkInfo(
 ): ChunkInfo {
   defaultChunkSize = defaultChunkSize || 1000
   // Check if this is an auto-chunked sitemap (numeric name)
-  if (typeof sitemaps.chunks !== 'undefined' && !Number.isNaN(Number(sitemapName))) {
+  const autoChunkIndex = parseChunkIndex(sitemapName)
+  if (typeof sitemaps.chunks !== 'undefined' && autoChunkIndex !== undefined) {
     return {
       isChunked: true,
       baseSitemapName: 'sitemap',
-      chunkIndex: Number(sitemapName),
+      chunkIndex: autoChunkIndex,
       chunkSize: defaultChunkSize,
     }
   }
@@ -32,9 +41,9 @@ export function parseChunkInfo(
   // Check if this is a chunked named sitemap (format: name-number)
   if (sitemapName.includes('-')) {
     const parts = sitemapName.split('-')
-    const lastPart = parts.pop()
+    const chunkIndex = parseChunkIndex(parts.pop())
 
-    if (!Number.isNaN(Number(lastPart))) {
+    if (chunkIndex !== undefined) {
       const baseSitemapName = parts.join('-')
       const baseSitemap = sitemaps[baseSitemapName]
 
@@ -42,7 +51,7 @@ export function parseChunkInfo(
         return {
           isChunked: true,
           baseSitemapName,
-          chunkIndex: Number(lastPart),
+          chunkIndex,
           chunkSize: resolveChunkSize(baseSitemap, defaultChunkSize),
         }
       }

@@ -1,7 +1,7 @@
 import type { ModuleRuntimeConfig, NitroUrlResolvers } from '../../src/runtime/types'
 import { describe, expect, it, vi } from 'vitest'
 import { buildSitemapIndex } from '../../src/runtime/server/sitemap/builder/sitemap-index'
-import { sliceUrlsForChunk } from '../../src/runtime/server/sitemap/utils/chunk'
+import { parseChunkInfo, sliceUrlsForChunk } from '../../src/runtime/server/sitemap/utils/chunk'
 
 const { urls } = vi.hoisted(() => ({
   urls: Array.from({ length: 2500 }, (_, i) => ({ loc: `/page/${i}` })),
@@ -115,5 +115,20 @@ describe('sitemap index with a named sitemap setting both chunks and chunkSize',
     )
     expect(chunkLengths.every(length => length > 0)).toBe(true)
     expect(chunkLengths.reduce((total, length) => total + length, 0)).toBe(urls.length)
+  })
+})
+
+describe('parseChunkInfo', () => {
+  const sitemaps = { chunks: {}, posts: { chunks: true } } as unknown as ModuleRuntimeConfig['sitemaps']
+
+  it('accepts plain decimal chunk indexes', () => {
+    expect(parseChunkInfo('0', sitemaps).chunkIndex).toBe(0)
+    expect(parseChunkInfo('12', sitemaps).chunkIndex).toBe(12)
+    expect(parseChunkInfo('posts-3', sitemaps)).toMatchObject({ isChunked: true, baseSitemapName: 'posts', chunkIndex: 3 })
+  })
+
+  it('rejects other number forms so a chunk has one URL', () => {
+    for (const name of ['0x1', '1e0', '01', '1.0', ' 1', '', 'posts-0x1', 'posts-01', 'posts-'])
+      expect(parseChunkInfo(name, sitemaps).isChunked, name).toBe(false)
   })
 })
