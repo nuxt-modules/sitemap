@@ -1,3 +1,4 @@
+import type { NitroUrlResolvers } from '../../src/runtime/types'
 import { describe, expect, it } from 'vitest'
 import { normaliseEntry, preNormalizeEntry } from '../../src/runtime/server/sitemap/urlset/normalise'
 
@@ -40,6 +41,32 @@ describe('normalise', () => {
     const normalized = normaliseEntry(preNormalizeEntry('/page'), { changefreq: 'weekly', priority: 0.5 })
     expect(normalized.changefreq).toBe('weekly')
     expect(normalized.priority).toBe(0.5)
+  })
+
+  it('keeps embed-only videos apart and resolves relative video URLs', () => {
+    const resolvers = {
+      event: {},
+      canonicalUrlResolver: (path: string) => new URL(path, 'https://example.com').href,
+      relativeBaseUrlResolver: (path: string) => path,
+      // trailingSlash: true, so third-party player URLs must not go through this
+      fixSlashes: (path: string) => path.endsWith('/') ? path : `${path}/`,
+    } as unknown as NitroUrlResolvers
+    const entry = preNormalizeEntry({
+      loc: '/videos',
+      videos: [
+        { title: 'A', description: 'a', thumbnail_loc: '/thumb-a.jpg', player_loc: 'https://www.youtube.com/embed/aaa' },
+        { title: 'B', description: 'b', thumbnail_loc: '/thumb-b.jpg', player_loc: 'https://www.youtube.com/embed/bbb' },
+        { title: 'C', description: 'c', thumbnail_loc: 'https://cdn.example.com/c.jpg', player_loc: '/player?id=c' },
+        { title: 'A again', description: 'a', thumbnail_loc: '/thumb-a.jpg', player_loc: 'https://www.youtube.com/embed/aaa' },
+      ],
+    }, resolvers)
+    const videos = normaliseEntry(entry, undefined, resolvers).videos!
+    expect(videos.map(v => [v.player_loc, v.thumbnail_loc])).toEqual([
+      ['https://www.youtube.com/embed/aaa', 'https://example.com/thumb-a.jpg'],
+      ['https://www.youtube.com/embed/bbb', 'https://example.com/thumb-b.jpg'],
+      ['https://example.com/player?id=c', 'https://cdn.example.com/c.jpg'],
+    ])
+    expect(videos.every(v => !('_key' in v))).toBe(true)
   })
 
   it('query', async () => {
