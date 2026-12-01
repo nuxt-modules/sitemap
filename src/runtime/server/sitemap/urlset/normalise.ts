@@ -54,6 +54,13 @@ function resolve(s: string | URL | undefined, resolvers?: NitroUrlResolvers): st
   return resolvers.canonicalUrlResolver(str)
 }
 
+function resolveRelative(s: string | URL, resolvers?: NitroUrlResolvers): string {
+  const str = typeof s === 'string' ? s : s.toString()
+  if (!resolvers || hasProtocol(str, { acceptRelative: true, strict: false }))
+    return str
+  return resolvers.canonicalUrlResolver(str)
+}
+
 function removeTrailingSlash(s: string) {
   // need to account for query strings and hashes
   // this assumes the URL is normalised
@@ -183,13 +190,19 @@ export function normaliseEntry(_e: ResolvedSitemapUrl, defaults?: Omit<SitemapUr
   }
 
   if (e.videos) {
-    const videos = e.videos.map(v => ({ ...v }))
-    for (const video of videos) {
-      if (video.content_loc) {
+    const videos = e.videos.map((v, i) => {
+      const video = { ...v }
+      if (video.content_loc)
         video.content_loc = resolve(video.content_loc, resolvers)
-      }
-    }
-    e.videos = mergeOnKey(videos, 'content_loc')
+      // only relative URLs are resolved, so third-party players (YouTube etc.) keep their exact URL
+      if (video.player_loc)
+        video.player_loc = resolveRelative(video.player_loc, resolvers)
+      if (video.thumbnail_loc)
+        video.thumbnail_loc = resolveRelative(video.thumbnail_loc, resolvers)
+      // embed-only videos have no content_loc, so they are told apart by player_loc
+      return { ...video, _key: String(video.content_loc || video.player_loc || `#${i}`) }
+    })
+    e.videos = mergeOnKey(videos, '_key').map(({ _key: _, ...video }) => video)
   }
   return e
 }
