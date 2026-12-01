@@ -22,6 +22,7 @@ import { compressSitemapOutput } from './compression'
 import { createChunkedXmlStream } from './stream'
 import { normaliseEntry, preNormalizeEntry } from './urlset/normalise'
 import { sortInPlace } from './urlset/sort'
+import { parseChunkInfo } from './utils/chunk'
 
 type NitroApp = ReturnType<typeof useNitroApp>
 
@@ -186,20 +187,14 @@ async function buildSitemapRenderPlan(event: RequestEvent, definition: SitemapDe
   }
   maybeSort(urls)
 
-  // Check if this is a chunk request that would be empty
-  if (definition._isChunking && definition.sitemapName.includes('-')) {
-    const parts = definition.sitemapName.split('-')
-    const lastPart = parts.pop()
-    if (!Number.isNaN(Number(lastPart))) {
-      const chunkIndex = Number(lastPart)
-      const baseSitemapName = parts.join('-')
-      // If this is a chunk and we have no URLs, it means the chunk doesn't exist
-      if (urls.length === 0 && chunkIndex > 0) {
-        throw createError({
-          status: 404,
-          message: `Sitemap chunk ${chunkIndex} for "${baseSitemapName}" does not exist.`,
-        })
-      }
+  // A chunk past the end has no URLs. Chunk 0 may be empty on a site with no URLs yet.
+  if (definition._isChunking) {
+    const { chunkIndex, baseSitemapName } = parseChunkInfo(sitemapName, runtimeConfig.sitemaps, runtimeConfig.defaultSitemapsChunkSize)
+    if (chunkIndex && urls.length === 0) {
+      throw createError({
+        status: 404,
+        message: `Sitemap chunk ${chunkIndex} for "${baseSitemapName}" does not exist.`,
+      })
     }
   }
 

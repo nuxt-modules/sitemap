@@ -8,7 +8,7 @@ import { urlsToIndexXml, urlsToIndexXmlStream } from './builder/index-xml'
 import { buildSitemapIndex } from './builder/sitemap-index'
 import { compressSitemapOutput } from './compression'
 import { createSitemap, renderSitemapOutput, setSitemapResponseHeaders, useNitroUrlResolvers } from './nitro'
-import { getSitemapConfig, parseChunkInfo } from './utils/chunk'
+import { getSitemapConfig, parseChunkIndex, parseChunkInfo } from './utils/chunk'
 
 export async function sitemapXmlEventHandler(e: RequestEvent) {
   const runtimeConfig = await useResolvedSitemapRuntimeConfig(e)
@@ -86,7 +86,7 @@ export async function sitemapChildXmlEventHandler(e: RequestEvent) {
   sitemapName = withoutLeadingSlash(withoutTrailingSlash(sitemapName))
 
   const chunkInfo = parseChunkInfo(sitemapName, sitemaps, runtimeConfig.defaultSitemapsChunkSize)
-  const isAutoChunked = typeof sitemaps.chunks !== 'undefined' && !Number.isNaN(Number(sitemapName))
+  const isAutoChunked = typeof sitemaps.chunks !== 'undefined' && parseChunkIndex(sitemapName) !== undefined
   // hasOwn: `in` would also match Object.prototype keys like "toString"
   const sitemapExists = Object.hasOwn(sitemaps, sitemapName) || Object.hasOwn(sitemaps, chunkInfo.baseSitemapName) || isAutoChunked
 
