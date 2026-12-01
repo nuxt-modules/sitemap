@@ -101,8 +101,6 @@ export async function buildResolvedSitemapUrls(
     if (e._sitemap === false)
       return false
     if (isMultiSitemap && e._sitemap && matchName) {
-      if (isChunked)
-        return e._sitemap === matchName
       if (e._sitemap === matchName)
         return true
       // i18n-mapped custom sitemaps are named `<localeSitemap>-<name>`; resolve the matchName
