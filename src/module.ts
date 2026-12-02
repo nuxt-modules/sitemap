@@ -52,6 +52,7 @@ import {
 } from './utils-internal/i18n.ts'
 import { createNitroPromise, getNuxtModuleOptions, isNuxtGenerate, resolveContentProvider, resolveNitroPreset, setupContentRuntime } from './utils-internal/kit.ts'
 import { convertNuxtPagesToSitemapEntries, generateExtraRoutesFromNuxtConfig, needsRootChunkMiddleware, resolveExcludedAppSources, resolveIgnoredMultiSitemapKeys, resolvePageMetaExcludedPaths, resolveUrls } from './utils-internal/nuxtSitemap.ts'
+import { hasDataSitemapIgnore, isAriaHidden, isIgnoredSitemapImage } from './utils/parseHtmlExtractSitemapMeta.ts'
 
 declare global {
   // eslint-disable-next-line vars-on-top
@@ -96,8 +97,11 @@ function discoverContentImages(body: { value?: ContentBodyNode[], nodes?: Conten
     for (const node of nodes || []) {
       if (!Array.isArray(node) || typeof node[0] !== 'string')
         continue
-      if (IMAGE_TAGS.has(node[0]) && node[1]?.src)
-        images.push({ loc: node[1].src })
+      const attrs = (node[1] && typeof node[1] === 'object') ? node[1] : {}
+      if (hasDataSitemapIgnore(attrs) || isAriaHidden(attrs))
+        continue
+      if (IMAGE_TAGS.has(node[0]) && attrs.src && !isIgnoredSitemapImage(attrs))
+        images.push({ loc: attrs.src })
       walk(node.slice(2) as ContentBodyNode[])
     }
   }

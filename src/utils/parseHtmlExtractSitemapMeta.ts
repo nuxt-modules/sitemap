@@ -69,6 +69,55 @@ function isValidDate(dateString: string): boolean {
   return !Number.isNaN(date.getTime()) && date.getFullYear() > 1900 && date.getFullYear() < 3000
 }
 
+export function hasDataSitemapIgnore(attrs: Record<string, unknown>): boolean {
+  const hasKebab = 'data-sitemap-ignore' in attrs
+  const hasCamel = 'dataSitemapIgnore' in attrs
+  if (!hasKebab && !hasCamel)
+    return false
+  const value = hasKebab ? attrs['data-sitemap-ignore'] : attrs.dataSitemapIgnore
+  if (value === undefined || value === null || value === false)
+    return false
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'false')
+    return false
+  return true
+}
+
+export function isAriaHidden(attrs: Record<string, unknown>): boolean {
+  const value = 'aria-hidden' in attrs ? attrs['aria-hidden'] : attrs.ariaHidden
+  if (value === true)
+    return true
+  return typeof value === 'string' && value.trim().toLowerCase() === 'true'
+}
+
+export function isIgnoredSitemapImage(attrs: Record<string, unknown>): boolean {
+  if (hasDataSitemapIgnore(attrs) || isAriaHidden(attrs))
+    return true
+
+  // An explicit empty alt attribute marks an image as decorative (WCAG H67).
+  // Missing alt is kept so images without alt text are still discovered.
+  if ('alt' in attrs && typeof attrs.alt === 'string' && attrs.alt.trim() === '')
+    return true
+
+  if (typeof attrs.role === 'string') {
+    const primaryRole = attrs.role.trim().toLowerCase().split(/\s+/)[0]
+    if (primaryRole === 'presentation' || primaryRole === 'none')
+      return true
+  }
+
+  return false
+}
+
+function hasIgnoredImageAncestor(element: ElementNode): boolean {
+  let current = element.parent
+  while (current && current.type === ELEMENT_NODE) {
+    const attrs = current.attributes || {}
+    if (hasDataSitemapIgnore(attrs) || isAriaHidden(attrs))
+      return true
+    current = current.parent
+  }
+  return false
+}
+
 export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: boolean, videos?: boolean, lastmod?: boolean, alternatives?: boolean, resolveUrl?: (s: string) => string }): Partial<SitemapUrl> | null {
   options = options || { images: true, videos: true, lastmod: true, alternatives: true }
   const payload: Partial<SitemapUrl> = {}
@@ -160,6 +209,8 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: b
 
       // Collect images
       if (options?.images && element.name === 'img') {
+        if (isIgnoredSitemapImage(attrs) || hasIgnoredImageAncestor(element))
+          return
         const src = sanitizeString(attrs.src)
         if (src && isValidUrl(src)) {
           const resolvedUrl = resolveUrl(src)
