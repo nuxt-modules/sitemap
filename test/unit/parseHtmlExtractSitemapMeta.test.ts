@@ -119,6 +119,51 @@ describe('parseHtmlExtractSitemapMeta', () => {
     `)
   })
 
+  it('ignores images opted out with data-sitemap-ignore', () => {
+    const output = parseHtmlExtractSitemapMeta(`
+      <main>
+        <img src="/keep.jpg" alt="Keep" />
+        <img src="/keep-explicit-false.jpg" alt="Keep explicit false" data-sitemap-ignore="false" />
+        <img src="/ignore-bool.jpg" alt="Ignore bool" data-sitemap-ignore />
+        <img src="/ignore-empty.jpg" alt="Ignore empty" data-sitemap-ignore="" />
+        <img src="/ignore-true.jpg" alt="Ignore true" data-sitemap-ignore="true" />
+        <div data-sitemap-ignore>
+          <img src="/ignore-ancestor.jpg" alt="Ignore ancestor" />
+        </div>
+      </main>
+    `)
+
+    expect(output?.images).toEqual([
+      { loc: '/keep.jpg' },
+      { loc: '/keep-explicit-false.jpg' },
+    ])
+  })
+
+  it('ignores decorative and aria-hidden images', () => {
+    const output = parseHtmlExtractSitemapMeta(`
+      <main>
+        <img src="/meaningful.jpg" alt="Meaningful image" />
+        <img src="/no-alt.jpg" />
+        <img src="/aria-visible.jpg" alt="Visible" aria-hidden="false" />
+        <img src="/decorative-empty-alt.jpg" alt="" />
+        <img src="/decorative-whitespace-alt.jpg" alt="   " />
+        <img src="/decorative-bool-alt.jpg" alt />
+        <img src="/role-presentation.jpg" alt="Avatar" role="presentation" />
+        <img src="/role-none.jpg" alt="Avatar" role="none" />
+        <img src="/aria-hidden.jpg" alt="Hidden" aria-hidden="true" />
+        <div aria-hidden="true">
+          <img src="/aria-hidden-ancestor.jpg" alt="Hidden child" />
+        </div>
+      </main>
+    `)
+
+    expect(output?.images).toEqual([
+      { loc: '/meaningful.jpg' },
+      { loc: '/no-alt.jpg' },
+      { loc: '/aria-visible.jpg' },
+    ])
+  })
+
   it('video: ignores invalid markup', async () => {
     const mainTag = '<main>'
     const mainClosingTag = '</main>'
