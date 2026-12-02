@@ -5,7 +5,7 @@ import type {
   SitemapIndexEntry,
 } from '../../../types'
 import { joinURL } from 'ufo'
-import { defineSitemapCachedFunction, hasGeneratedAt } from '../../cache'
+import { defineSitemapCachedFunction, isCompleteBuild } from '../../cache'
 import { normaliseDate } from '../urlset/normalise'
 import { parseChunkInfo, resolveChunkSize } from '../utils/chunk'
 import { getResolvedSitemapUrls } from './sitemap'
@@ -17,7 +17,7 @@ const buildSitemapIndexCached = defineSitemapCachedFunction(
   async (_event: RequestEvent, resolvers: NitroUrlResolvers, runtimeConfig: ModuleRuntimeConfig, nitro?: NitroApp) => {
     return buildSitemapIndexInternal(resolvers, runtimeConfig, nitro)
   },
-  { name: 'sitemap:index', validate: hasGeneratedAt },
+  { name: 'sitemap:index', validate: isCompleteBuild },
 )
 
 async function buildSitemapIndexInternal(resolvers: NitroUrlResolvers, runtimeConfig: ModuleRuntimeConfig, nitro?: NitroApp): Promise<{ entries: SitemapIndexEntry[], failedSources: Array<{ url: string, error: string }>, generatedAt: number }> {

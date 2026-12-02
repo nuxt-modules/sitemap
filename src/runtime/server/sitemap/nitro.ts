@@ -16,7 +16,7 @@ import { useNitroApp } from '#nuxtseo/nitro'
 import { getPathRobotConfig } from '#robots/server'
 import { createSitePathResolver, getSiteConfig } from '#site-config/server'
 import { logger, mergeOnKey, robotsBlocksIndexing, splitForLocales } from '../../utils-pure'
-import { defineSitemapCachedFunction, hasGeneratedAt, SERVER_CACHE_MAX_AGE } from '../cache'
+import { defineSitemapCachedFunction, isCompleteBuild, SERVER_CACHE_MAX_AGE } from '../cache'
 import { buildSitemapUrls, urlsToXml, urlsToXmlStream } from './builder/sitemap'
 import { compressSitemapOutput } from './compression'
 import { createChunkedXmlStream } from './stream'
@@ -258,7 +258,8 @@ async function buildSitemapXml(event: RequestEvent, definition: SitemapDefinitio
   const ctx = { sitemap, sitemapName, event }
   await useNitroApp().hooks.callHook('sitemap:output', ctx)
   // Returned with the XML so a cache hit reports when the entry was built, not when it was served.
-  return { xml: ctx.sitemap, generatedAt: Date.now() }
+  // `errorInfo` lets the cache skip a build with failed sources.
+  return { xml: ctx.sitemap, errorInfo, generatedAt: Date.now() }
 }
 
 function sitemapKeyParts(_event: RequestEvent, definition: SitemapDefinition) {
@@ -269,7 +270,7 @@ function sitemapKeyParts(_event: RequestEvent, definition: SitemapDefinition) {
 // full-response allocation. Cache the finalized URL plan instead, then serialize
 // and optionally compress it as a pull-driven stream for each response.
 const buildSitemapRenderPlanCached = import.meta._sitemapStreaming
-  ? defineSitemapCachedFunction(buildSitemapRenderPlan, { name: 'sitemap:render-plan', keyParts: sitemapKeyParts, validate: hasGeneratedAt })
+  ? defineSitemapCachedFunction(buildSitemapRenderPlan, { name: 'sitemap:render-plan', keyParts: sitemapKeyParts, validate: isCompleteBuild })
   : buildSitemapRenderPlan
 
 // Create cached function for building sitemap XML
@@ -277,7 +278,7 @@ const buildSitemapXmlCached = defineSitemapCachedFunction(buildSitemapXml, {
   name: 'sitemap:xml',
   keyParts: sitemapKeyParts,
   // Entries written before `generatedAt` existed are plain XML strings. Rebuild them.
-  validate: hasGeneratedAt,
+  validate: isCompleteBuild,
 })
 
 // `generatedAt` is when the served output was built (ms since epoch). For a cache hit that is the
