@@ -37,8 +37,18 @@ interface SitemapCacheOptions<T, ArgsT extends [RequestEvent, ...any[]]> {
  * Rejects entries without a `generatedAt` build time, such as ones a persistent store kept
  * from before the field existed, so they are rebuilt instead of reporting the request time.
  */
-export function hasGeneratedAt(entry: { value?: unknown }): boolean {
+function hasGeneratedAt(entry: { value?: unknown }): boolean {
   return typeof (entry.value as { generatedAt?: unknown } | undefined)?.generatedAt === 'number'
+}
+
+/**
+ * `hasGeneratedAt`, and also rejects a build that had failed sources (`failedSources` on the
+ * index, `errorInfo` on a sitemap). Caching one would pin the output without those URLs for a
+ * whole cache window. Skipping it keeps serving the last good entry and the next request retries.
+ */
+export function isCompleteBuild(entry: { value?: unknown }): boolean {
+  const value = entry.value as { failedSources?: unknown[], errorInfo?: unknown } | undefined
+  return hasGeneratedAt(entry) && !value?.failedSources?.length && !value?.errorInfo
 }
 
 /**
