@@ -44,10 +44,10 @@ function utf8ByteLength(s: string): number {
 }
 
 function exceedsByteLimit(xml: string): number | undefined {
-  // UTF-8 uses 1 to 3 bytes per UTF-16 code unit, so only a string near the limit needs a count.
+  // UTF-8 uses 1 to 3 bytes per UTF-16 code unit, so a short string cannot reach the limit.
   if (xml.length * 3 <= SITEMAP_MAX_BYTES)
     return undefined
-  const byteLength = xml.length > SITEMAP_MAX_BYTES ? xml.length : utf8ByteLength(xml)
+  const byteLength = utf8ByteLength(xml)
   return byteLength > SITEMAP_MAX_BYTES ? byteLength : undefined
 }
 

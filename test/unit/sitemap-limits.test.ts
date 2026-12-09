@@ -61,6 +61,12 @@ describe('reportSitemapLimits', () => {
     expect(run({ xml })).toHaveBeenCalledTimes(1)
   })
 
+  it('reports the UTF-8 size when the string is already over the limit', () => {
+    // 20MiB of 3-byte characters plus 40MiB of ASCII: 60MiB of chars, 100MiB of bytes.
+    const xml = '€'.repeat(20 * 1024 * 1024) + 'a'.repeat(40 * 1024 * 1024)
+    expect(run({ xml }).mock.calls[0]![0]).toContain('is 100.0MB uncompressed')
+  })
+
   it('warns once per sitemap and limit', () => {
     const warned = new Set<string>()
     const warn = vi.fn<(message: string) => void>()
