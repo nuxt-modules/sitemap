@@ -23,11 +23,13 @@ import { createChunkedXmlStream } from './stream'
 import { normaliseEntry, preNormalizeEntry } from './urlset/normalise'
 import { sortInPlace } from './urlset/sort'
 import { parseChunkInfo } from './utils/chunk'
+import { reportSitemapLimits } from './utils/limits'
 
 type NitroApp = ReturnType<typeof useNitroApp>
 
 interface SitemapNitroApp extends NitroApp {
   _sitemapWarned?: boolean
+  _sitemapLimitWarned?: Set<string>
 }
 
 interface SitemapRouteRules {
@@ -52,6 +54,21 @@ export function useNitroUrlResolvers(e: RequestEvent): NitroUrlResolvers {
     }),
     relativeBaseUrlResolver: createSitePathResolver(e, { absolute: false, withBase: true }),
   }
+}
+
+// Dev and prerender only: a production sitemap should not pay to measure itself on every request.
+function warnOnSitemapLimits(definition: SitemapDefinition, runtimeConfig: ModuleRuntimeConfig, urlCount: number, xml?: string) {
+  if (!import.meta.dev && !import.meta.prerender)
+    return
+  const nitro = useNitroApp() as SitemapNitroApp
+  nitro._sitemapLimitWarned ||= new Set()
+  reportSitemapLimits({
+    sitemapName: definition.sitemapName,
+    urlCount,
+    xml,
+    isChunk: !!definition._isChunking,
+    isMultiSitemap: runtimeConfig.isMultiSitemap,
+  }, nitro._sitemapLimitWarned, message => logger.warn(message))
 }
 
 // Shared sitemap resolution and normalization. This work must finish before response
@@ -257,6 +274,7 @@ async function buildSitemapXml(event: RequestEvent, definition: SitemapDefinitio
 
   const ctx = { sitemap, sitemapName, event }
   await useNitroApp().hooks.callHook('sitemap:output', ctx)
+  warnOnSitemapLimits(definition, runtimeConfig, urls.length, ctx.sitemap)
   // Returned with the XML so a cache hit reports when the entry was built, not when it was served.
   // `errorInfo` lets the cache skip a build with failed sources.
   return { xml: ctx.sitemap, errorInfo, generatedAt: Date.now() }
@@ -321,6 +339,8 @@ export async function createSitemap(event: RequestEvent, definition: SitemapDefi
       : await buildSitemapRenderPlan(event, definition, resolvers, runtimeConfig)
     const { errorInfo, sitemapName, urls } = plan
     generatedAt = plan.generatedAt
+    // A streamed response has no XML string, so only the URL count is checked.
+    warnOnSitemapLimits(definition, runtimeConfig, urls.length)
     xml = await renderSitemapOutput(
       useNitroApp(),
       event,
