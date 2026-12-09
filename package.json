@@ -101,7 +101,6 @@
     "ohash": "catalog:",
     "oxc-parser": "catalog:",
     "oxc-walker": "catalog:",
-    "radix3": "catalog:",
     "sitemapd": "workspace:^",
     "ufo": "catalog:",
     "ultrahtml": "catalog:"
