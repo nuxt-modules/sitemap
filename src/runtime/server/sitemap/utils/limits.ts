@@ -15,6 +15,8 @@ export interface SitemapLimitCheck {
   /** A chunk of a chunked sitemap. Its chunk size bounds its URL count. */
   isChunk: boolean
   isMultiSitemap: boolean
+  /** Sitemaps were expanded per locale, so the name may not be a key in the user's config. */
+  isI18nMapped: boolean
 }
 
 type SitemapLimitBreach
@@ -65,9 +67,11 @@ function formatWarning(check: SitemapLimitCheck, breach: SitemapLimitBreach): st
   const problem = breach._tag === 'TooManyUrls'
     ? `Sitemap \`${check.sitemapName}\` has ${breach.urlCount.toLocaleString('en-US')} URLs. Search engines read at most 50,000 URLs from one sitemap file.`
     : `Sitemap \`${check.sitemapName}\` is ${(breach.byteLength / 1024 / 1024).toFixed(1)}MB uncompressed. Search engines read at most 50MB from one uncompressed sitemap file.`
-  const fix = check.isMultiSitemap
-    ? `To split it into several files, set \`chunks: true\` on the \`${check.sitemapName}\` sitemap.`
-    : 'To split it into several files, set `sitemaps: true` and a `defaultSitemapsChunkSize`.'
+  const fix = check.isI18nMapped
+    ? 'To split it into several files, enable `chunks` on the sitemap config that it comes from.'
+    : check.isMultiSitemap
+      ? `To split it into several files, set \`chunks: true\` on the \`${check.sitemapName}\` sitemap.`
+      : 'To split it into several files, set `sitemaps: true` and a `defaultSitemapsChunkSize`.'
   return `${problem} ${fix} See ${CHUNKING_DOCS}. Limits: ${LIMIT_SOURCES}.`
 }
 

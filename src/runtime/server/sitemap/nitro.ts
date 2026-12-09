@@ -68,6 +68,7 @@ function warnOnSitemapLimits(definition: SitemapDefinition, runtimeConfig: Modul
     xml,
     isChunk: !!definition._isChunking,
     isMultiSitemap: runtimeConfig.isMultiSitemap,
+    isI18nMapped: runtimeConfig.isI18nMapped,
   }, nitro._sitemapLimitWarned, message => logger.warn(message))
 }
 

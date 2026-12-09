@@ -5,7 +5,7 @@ import { reportSitemapLimits } from '../../src/runtime/server/sitemap/utils/limi
 const MAX_BYTES = 52_428_800
 
 function check(overrides: Partial<SitemapLimitCheck> = {}): SitemapLimitCheck {
-  return { sitemapName: 'sitemap', urlCount: 10, isChunk: false, isMultiSitemap: false, ...overrides }
+  return { sitemapName: 'sitemap', urlCount: 10, isChunk: false, isMultiSitemap: false, isI18nMapped: false, ...overrides }
 }
 
 function run(input: Partial<SitemapLimitCheck>, warned = new Set<string>()) {
@@ -38,6 +38,12 @@ describe('reportSitemapLimits', () => {
     const message = run({ sitemapName: 'posts', urlCount: 50_001, isMultiSitemap: true }).mock.calls[0]![0]
     expect(message).toContain('`posts`')
     expect(message).toContain('`chunks: true`')
+  })
+
+  it('gives no config key for a locale sitemap the module generated', () => {
+    const message = run({ sitemapName: 'en-US', urlCount: 50_001, isMultiSitemap: true, isI18nMapped: true }).mock.calls[0]![0]
+    expect(message).not.toContain('`chunks: true` on the `en-US` sitemap')
+    expect(message).toContain('https://nuxtseo.com/docs/sitemap/advanced/chunking-sources')
   })
 
   it('skips chunks, which the chunk size already bounds', () => {
