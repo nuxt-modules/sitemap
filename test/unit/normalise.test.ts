@@ -1,6 +1,20 @@
-import type { NitroUrlResolvers } from '../../src/runtime/types'
+import type { ModuleRuntimeConfig, NitroUrlResolvers } from '../../src/runtime/types'
 import { describe, expect, it } from 'vitest'
+import { urlsToXml } from '../../src/runtime/server/sitemap/builder/xml'
 import { normaliseEntry, preNormalizeEntry } from '../../src/runtime/server/sitemap/urlset/normalise'
+
+const xmlResolvers: NitroUrlResolvers = {
+  canonicalUrlResolver: (url: string) => `https://example.com${url}`,
+  relativeBaseUrlResolver: (url: string) => url,
+  fixSlashes: (url: string) => url,
+}
+
+const xmlConfig = {
+  version: '0.0.0',
+  xsl: false,
+  credits: false,
+  minify: false,
+} satisfies Pick<ModuleRuntimeConfig, 'version' | 'xsl' | 'credits' | 'minify'>
 
 describe('normalise', () => {
   it('removes generated alternative provenance from final entries', () => {
@@ -35,6 +49,35 @@ describe('normalise', () => {
     expect(normaliseEntry(repeated, undefined, undefined, cache).lastmod).toBe('2024-01-01T12:30:00Z')
     expect(normaliseEntry(invalid, undefined, undefined, cache).lastmod).toBeUndefined()
     expect(normaliseEntry(repeatedInvalid, undefined, undefined, cache).lastmod).toBeUndefined()
+  })
+
+  it('renders Date values in news and video date tags as W3C Datetime', () => {
+    const date = new Date('2026-12-01T10:00:00Z')
+    const source = preNormalizeEntry({
+      loc: 'https://example.com/a',
+      news: { title: 'T', publication_date: date, publication: { name: 'N', language: 'en' } },
+      videos: [{ title: 'v', description: 'd', thumbnail_loc: 'https://example.com/t.jpg', content_loc: 'https://example.com/v.mp4', publication_date: date, expiration_date: date }],
+    })
+    const xml = urlsToXml([normaliseEntry(source)], xmlResolvers, xmlConfig)
+
+    expect(xml).toContain('<news:publication_date>2026-12-01T10:00:00Z</news:publication_date>')
+    expect(xml).toContain('<video:publication_date>2026-12-01T10:00:00Z</video:publication_date>')
+    expect(xml).toContain('<video:expiration_date>2026-12-01T10:00:00Z</video:expiration_date>')
+    expect(source.news!.publication_date).toBe(date)
+    expect(source.videos![0]!.publication_date).toBe(date)
+  })
+
+  it('keeps string dates and drops invalid Date values in news and video date tags', () => {
+    const invalid = new Date('not-a-date')
+    const normalized = normaliseEntry(preNormalizeEntry({
+      loc: 'https://example.com/a',
+      news: { title: 'T', publication_date: '2026-12-01T21:00:00+11:00', publication: { name: 'N', language: 'en' } },
+      videos: [{ title: 'v', description: 'd', thumbnail_loc: 'https://example.com/t.jpg', content_loc: 'https://example.com/v.mp4', publication_date: invalid, expiration_date: invalid }],
+    }))
+
+    expect(normalized.news!.publication_date).toBe('2026-12-01T21:00:00+11:00')
+    expect(normalized.videos![0]).not.toHaveProperty('publication_date')
+    expect(normalized.videos![0]).not.toHaveProperty('expiration_date')
   })
 
   it('applies configured defaults', () => {
