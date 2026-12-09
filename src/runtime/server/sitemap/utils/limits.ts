@@ -31,8 +31,8 @@ function utf8ByteLength(s: string): number {
     else if (code < 0x800) {
       bytes += 2
     }
-    else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
-      // A surrogate pair is one 4-byte character.
+    else if (code >= 0xD800 && code <= 0xDBFF && (s.charCodeAt(i + 1) & 0xFC00) === 0xDC00) {
+      // A surrogate pair is one 4-byte character. A lone surrogate encodes as U+FFFD, 3 bytes.
       bytes += 4
       i++
     }

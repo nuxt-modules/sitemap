@@ -67,6 +67,13 @@ describe('reportSitemapLimits', () => {
     expect(run({ xml }).mock.calls[0]![0]).toContain('is 100.0MB uncompressed')
   })
 
+  it('counts a lone high surrogate as 3 bytes', () => {
+    // TextEncoder writes U+FFFD (3 bytes) for the lone surrogate, then 3 bytes for '€'.
+    const xml = '\uD800€'.repeat(Math.ceil((MAX_BYTES + 1) / 6))
+    expect(new TextEncoder().encode(xml).byteLength).toBeGreaterThan(MAX_BYTES)
+    expect(run({ xml })).toHaveBeenCalledTimes(1)
+  })
+
   it('warns once per sitemap and limit', () => {
     const warned = new Set<string>()
     const warn = vi.fn<(message: string) => void>()
