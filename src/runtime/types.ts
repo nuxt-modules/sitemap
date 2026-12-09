@@ -527,9 +527,25 @@ export interface GoogleNewsEntry {
 
 export interface ImageEntry {
   loc: string | URL
+  /**
+   * @deprecated Google deprecated `<image:caption>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   caption?: string
+  /**
+   * @deprecated Google deprecated `<image:geo_location>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   geo_location?: string
+  /**
+   * @deprecated Google deprecated `<image:title>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   title?: string
+  /**
+   * @deprecated Google deprecated `<image:license>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   license?: string | URL
 }
 
@@ -547,6 +563,10 @@ export interface VideoEntry {
   family_friendly?: 'yes' | 'no' | boolean
   restriction?: Restriction
   platform?: Platform
+  /**
+   * @deprecated Google deprecated `<video:price>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   price?: ({
     price?: number | string
     currency?: string
@@ -559,7 +579,15 @@ export interface VideoEntry {
   }
   live?: 'yes' | 'no' | boolean
   tag?: string | string[]
+  /**
+   * @deprecated Google deprecated `<video:category>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   category?: string
+  /**
+   * @deprecated Google deprecated `<video:gallery_loc>`. It has no effect on Google Search after August 6, 2022.
+   * @see https://developers.google.com/search/blog/2022/05/spring-cleaning-sitemap-extensions
+   */
   gallery_loc?: string | URL
 }
 
