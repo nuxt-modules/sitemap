@@ -189,9 +189,29 @@ export function normaliseEntry(_e: ResolvedSitemapUrl, defaults?: Omit<SitemapUr
     e.images = mergeOnKey(images, 'loc')
   }
 
+  if (e.news?.publication_date instanceof Date) {
+    const news = { ...e.news }
+    const date = normaliseDateObject(news.publication_date as Date)
+    if (date)
+      news.publication_date = date
+    else
+      delete (news as Partial<typeof news>).publication_date
+    e.news = news
+  }
+
   if (e.videos) {
     const videos = e.videos.map((v, i) => {
       const video = { ...v }
+      for (const key of ['publication_date', 'expiration_date'] as const) {
+        const value = video[key]
+        if (value instanceof Date) {
+          const date = normaliseDateObject(value)
+          if (date)
+            video[key] = date
+          else
+            delete video[key]
+        }
+      }
       if (video.content_loc)
         video.content_loc = resolve(video.content_loc, resolvers)
       // only relative URLs are resolved, so third-party players (YouTube etc.) keep their exact URL
@@ -205,6 +225,11 @@ export function normaliseEntry(_e: ResolvedSitemapUrl, defaults?: Omit<SitemapUr
     e.videos = mergeOnKey(videos, '_key').map(({ _key: _, ...video }) => video)
   }
   return e
+}
+
+// Hook entries can carry Date objects, which would otherwise render as Date.toString()
+function normaliseDateObject(d: Date): string | false {
+  return Number.isNaN(d.getTime()) ? false : normaliseDate(d)
 }
 
 const IS_VALID_W3C_DATE = [
