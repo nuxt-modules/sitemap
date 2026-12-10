@@ -16,7 +16,6 @@ import type {
 } from './runtime/types'
 import { readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import {
   addPrerenderRoutes,
   addServerHandler,
@@ -113,7 +112,7 @@ export default defineNuxtModule<ModuleOptions>({
   meta: {
     name: '@nuxtjs/sitemap',
     compatibility: {
-      nuxt: '^4.6.0 || ^5.0.0-0',
+      nuxt: '^4.6.2 || ^5.0.0-0',
     },
     configKey: 'sitemap',
   },
@@ -126,9 +125,7 @@ export default defineNuxtModule<ModuleOptions>({
       version: '>=1',
       optional: true,
     },
-    // Keep package-relative resolution until the minimum Nuxt version includes this fix:
-    // https://github.com/nuxt/nuxt/pull/36542
-    [fileURLToPath(import.meta.resolve('nuxt-site-config'))]: {
+    'nuxt-site-config': {
       version: '>=5.0.0',
     },
     '@nuxt/content': {

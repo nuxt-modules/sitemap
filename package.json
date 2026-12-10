@@ -79,7 +79,7 @@
     "prepare": "skilld prepare || true"
   },
   "peerDependencies": {
-    "nuxt": "^4.6.0 || ^5.0.0",
+    "nuxt": "^4.6.2 || ^5.0.0",
     "valibot": "^1.0.0",
     "zod": "^4.6.5"
   },

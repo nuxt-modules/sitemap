@@ -2,12 +2,12 @@
 name: nuxtjs-sitemap
 description: Generate, split, and debug XML sitemaps in a Nuxt app with the @nuxtjs/sitemap module. Use when a task mentions sitemap.xml, sitemap_index.xml, the sitemap config key, defineSitemapEventHandler, dynamic sitemap URLs from a CMS or API, multiple or chunked sitemaps, zeroRuntime, hreflang in sitemaps with @nuxtjs/i18n, defineSitemapSchema for Nuxt Content, or a page that is missing from or wrongly present in the sitemap.
 license: MIT
-compatibility: "Requires Node.js ^22.22.3 || ^24.15.0 || >=26.0.0. Requires Nuxt ^4.6.0 || ^5.0.0."
+compatibility: "Requires Node.js ^22.22.3 || ^24.15.0 || >=26.0.0. Requires Nuxt ^4.6.2 || ^5.0.0."
 ---
 
 # @nuxtjs/sitemap
 
-Use Nuxt `^4.6.0 || ^5.0.0` and Node `^22.22.3 || ^24.15.0 || >=26.0.0`.
+Use Nuxt `^4.6.2 || ^5.0.0` and Node `^22.22.3 || ^24.15.0 || >=26.0.0`.
 The module serves `/sitemap.xml`, built from app pages, route rules, prerendered routes, and your sources.
 Docs: https://nuxtseo.com/docs/sitemap
 
@@ -132,7 +132,7 @@ In both modes, sources are fetched once at build. New CMS entries do not appear 
 
 v9 has these breaking changes. Each line gives the fix.
 
-- Nuxt `^4.6.0 || ^5.0.0` and Node `^22.22.3 || ^24.15.0 || >=26.0.0` are required. Upgrade both before the module.
+- Nuxt `^4.6.2 || ^5.0.0` and Node `^22.22.3 || ^24.15.0 || >=26.0.0` are required. Upgrade both before the module.
 - Hook contexts receive a `RequestEvent` from `nuxt/server`. `event.node.req` does not exist there. Read a header with `ctx.event.req.headers.get('authorization')`.
 - `defineSitemapEventHandler()` receives a `RequestEvent` that is also typed as the server builder's `H3Event`. h3 helpers and utilities typed against `H3Event` accept it. `event.req` is the web `Request`.
 - Import `defineSitemapEventHandler()` and `asSitemapUrl()` from `#sitemap/server`. Import `getQuery()` and other request utilities from `nuxt/server`.
