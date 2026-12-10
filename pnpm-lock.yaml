@@ -251,9 +251,6 @@ catalogs:
     oxc-walker:
       specifier: ^1.1.1
       version: 1.1.1
-    radix3:
-      specifier: ^1.1.2
-      version: 1.1.2
     std-env:
       specifier: ^4.3.0
       version: 4.3.0
@@ -359,9 +356,6 @@ importers:
       oxc-walker:
         specifier: 'catalog:'
         version: 1.1.1(@oxc-project/types@0.146.0)(oxc-parser@0.161.0)(rolldown@1.2.12)
-      radix3:
-        specifier: 'catalog:'
-        version: 1.1.2
       sitemapd:
         specifier: workspace:^
         version: link:packages/sitemapd
