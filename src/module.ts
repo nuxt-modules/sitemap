@@ -936,7 +936,7 @@ export default defineNuxtModule<ModuleOptions>({
         config.excludeAppSources,
         (nuxt.options as { sitemap?: { excludeAppSources?: unknown } }).sitemap?.excludeAppSources,
       )
-      const { routeRules } = generateExtraRoutesFromNuxtConfig()
+      const { routeRules } = generateExtraRoutesFromNuxtConfig(nuxt)
       const nitro = await nitroPromise
       const prerenderedRoutes = nitro._prerenderedRoutes || []
       const pages = readAppPages()
