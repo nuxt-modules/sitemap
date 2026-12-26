@@ -69,6 +69,118 @@ describe('canonical sitemap parser', () => {
     })
   })
 
+  it('decodes hex and decimal XML numeric character references in URLs and attributes', async () => {
+    const result = await collectSitemap(`
+      <urlset xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
+              xmlns:xhtml="http://www.w3.org/1999/xhtml">
+        <url>
+          <loc>https://example-shop.com/inventory?make=acme&amp;model=pro&#x2B;max&amp;trim=v&#43;2&#x26;year=2026&amp;tag=&#x1F600;</loc>
+          <image:image>
+            <image:loc>https://example-shop.com/img?q=pro&#x2b;max&#38;size=lg</image:loc>
+            <image:title>Pro&#x2B;Max &#128512;</image:title>
+          </image:image>
+          <xhtml:link rel="alternate" hreflang="en" href="https://example-shop.com/en?model=pro&#x2B;max&#x26;trim=v&#43;2" />
+        </url>
+      </urlset>
+    `)
+
+    expect(result).toMatchObject({
+      _tag: 'document',
+      document: {
+        _tag: 'urlset',
+        format: 'xml',
+        entries: [{
+          loc: 'https://example-shop.com/inventory?make=acme&model=pro+max&trim=v+2&year=2026&tag=😀',
+          extensions: {
+            images: [{
+              loc: 'https://example-shop.com/img?q=pro+max&size=lg',
+              title: 'Pro+Max 😀',
+            }],
+            alternatives: [{
+              rel: 'alternate',
+              hreflang: 'en',
+              href: 'https://example-shop.com/en?model=pro+max&trim=v+2',
+            }],
+          },
+        }],
+      },
+      issues: [],
+      completeness: { _tag: 'complete' },
+    })
+  })
+
+  it('decodes numeric character references in sitemap indexes, RSS, and Atom', async () => {
+    await expect(collectSitemap(
+      '<sitemapindex><sitemap><loc>https://example-shop.com/sitemap.xml?part=1&#x26;tag=a&#x2B;b</loc></sitemap></sitemapindex>',
+    )).resolves.toMatchObject({
+      _tag: 'document',
+      document: {
+        _tag: 'index',
+        entries: [{ loc: 'https://example-shop.com/sitemap.xml?part=1&tag=a+b' }],
+      },
+    })
+
+    await expect(collectSitemap(
+      '<rss version="2.0"><channel><item><link>https://example-shop.com/rss?q=pro&#43;max&#x26;p=2</link></item></channel></rss>',
+    )).resolves.toMatchObject({
+      _tag: 'document',
+      document: {
+        format: 'rss2',
+        entries: [{ loc: 'https://example-shop.com/rss?q=pro+max&p=2' }],
+      },
+    })
+
+    await expect(collectSitemap(
+      '<feed xmlns="http://www.w3.org/2005/Atom"><entry><link rel="alternate" href="https://example-shop.com/atom?q=pro&#x2B;max&#38;p=2" /></entry></feed>',
+    )).resolves.toMatchObject({
+      _tag: 'document',
+      document: {
+        format: 'atom1',
+        entries: [{ loc: 'https://example-shop.com/atom?q=pro+max&p=2' }],
+      },
+    })
+  })
+
+  it('does not double-decode escaped entities or decode numeric references inside CDATA', async () => {
+    const result = await collectSitemap(`
+      <urlset>
+        <url><loc>https://example-shop.com/literal?hex=&amp;#x2B;&amp;dec=&amp;#43;&amp;chained=&#x26;#x2B;</loc></url>
+        <url><loc><![CDATA[https://example-shop.com/cdata?model=pro&#x2B;max&amp;trim=v&#43;2]]></loc></url>
+      </urlset>
+    `)
+
+    expect(result).toMatchObject({
+      _tag: 'document',
+      document: {
+        entries: [
+          { loc: 'https://example-shop.com/literal?hex=&#x2B;&dec=&#43;&chained=&#x2B;' },
+          { loc: 'https://example-shop.com/cdata?model=pro&#x2B;max&amp;trim=v&#43;2' },
+        ],
+      },
+    })
+  })
+
+  it.each([
+    '&#0;',
+    '&#x0;',
+    '&#x1F;',
+    '&#xD800;',
+    '&#xDFFF;',
+    '&#xFFFE;',
+    '&#xFFFF;',
+    '&#x110000;',
+    '&#999999999999999999;',
+    '&#;',
+    '&#x;',
+  ])('rejects invalid or out-of-range numeric character reference %s as malformed', async (reference) => {
+    await expect(collectSitemap(
+      `<urlset><url><loc>https://example-shop.com/bad?v=${reference}</loc></url></urlset>`,
+    )).resolves.toMatchObject({
+      _tag: 'failure',
+      completeness: { _tag: 'failed', reason: 'malformed' },
+    })
+  })
+
   it('parses XML sitemap indexes', async () => {
     await expect(collectSitemap(
       '<sitemapindex><sitemap><loc>https://example.com/a.xml</loc><lastmod>2026-07-29</lastmod></sitemap></sitemapindex>',
