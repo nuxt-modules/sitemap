@@ -47,7 +47,7 @@ const XML_NAMED_ENTITIES = new Map<string, string>([
   ['quot', '"'],
   ['apos', '\''],
 ])
-const XML_ENTITY_PATTERN = /&(?:#([^;]*)|([a-z]+));/gi
+const XML_ENTITY_PATTERN = /&(?:#([^;&]*)|([a-z]+));/gi
 const XML_HEX_CHAR_REF = /^x([\da-fA-F]+)$/
 const XML_DEC_CHAR_REF = /^(\d+)$/
 
