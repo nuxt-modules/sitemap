@@ -304,9 +304,10 @@ const buildSitemapXmlCached = defineSitemapCachedFunction(buildSitemapXml, {
 // cache entry's build time, so the debug headers show its real age and expiry. The expiry uses the
 // server cache TTL, which is fixed at build time; `cacheMaxAgeSeconds` from runtime config may be
 // overridden by env vars and only drives Cache-Control.
-export function setSitemapResponseHeaders(event: RequestEvent, runtimeConfig: ModuleRuntimeConfig, generatedAt: number = Date.now()) {
+export function setSitemapResponseHeaders(event: RequestEvent, runtimeConfig: ModuleRuntimeConfig, generatedAt: number, hasFailedSources: boolean) {
   event.res.headers.set('Content-Type', 'text/xml; charset=UTF-8')
-  if (runtimeConfig.cacheMaxAgeSeconds) {
+  // Downstream caches must skip partial responses just as the server cache does.
+  if (runtimeConfig.cacheMaxAgeSeconds && !hasFailedSources) {
     event.res.headers.set('Cache-Control', `public, max-age=${runtimeConfig.cacheMaxAgeSeconds}, s-maxage=${runtimeConfig.cacheMaxAgeSeconds}, stale-while-revalidate=3600`)
     event.res.headers.set('X-Sitemap-Generated', new Date(generatedAt).toISOString())
     event.res.headers.set('X-Sitemap-Cache-Duration', `${SERVER_CACHE_MAX_AGE}s`)
@@ -333,13 +334,15 @@ export async function createSitemap(event: RequestEvent, definition: SitemapDefi
   // the finalized render plan instead and serializes those resolved URLs on demand.
   const shouldCache = !import.meta.dev && !import.meta.prerender && typeof runtimeConfig.cacheMaxAgeSeconds === 'number' && runtimeConfig.cacheMaxAgeSeconds > 0
   let xml: string | ReadableStream<Uint8Array>
-  let generatedAt: number | undefined
+  let generatedAt: number
+  let hasFailedSources: boolean
   if (shouldStream) {
     const plan = shouldCache
       ? await buildSitemapRenderPlanCached(event, definition, resolvers, runtimeConfig)
       : await buildSitemapRenderPlan(event, definition, resolvers, runtimeConfig)
     const { errorInfo, sitemapName, urls } = plan
     generatedAt = plan.generatedAt
+    hasFailedSources = !!errorInfo
     // A streamed response has no XML string, so only the URL count is checked.
     warnOnSitemapLimits(definition, runtimeConfig, urls.length)
     xml = await renderSitemapOutput(
@@ -358,8 +361,9 @@ export async function createSitemap(event: RequestEvent, definition: SitemapDefi
       : await buildSitemapXml(event, definition, resolvers, runtimeConfig)
     xml = built.xml
     generatedAt = built.generatedAt
+    hasFailedSources = !!built.errorInfo
   }
 
-  setSitemapResponseHeaders(event, runtimeConfig, generatedAt)
+  setSitemapResponseHeaders(event, runtimeConfig, generatedAt, hasFailedSources)
   return import.meta._sitemapCompression ? compressSitemapOutput(event, xml, true) : xml
 }

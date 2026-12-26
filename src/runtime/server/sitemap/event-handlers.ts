@@ -50,7 +50,7 @@ export async function sitemapIndexXmlEventHandler(e: RequestEvent) {
     runtimeConfig.debug,
   )
 
-  setSitemapResponseHeaders(e, runtimeConfig, generatedAt)
+  setSitemapResponseHeaders(e, runtimeConfig, generatedAt, !!errorInfo)
   return import.meta._sitemapCompression ? compressSitemapOutput(e, output, true) : output
 }
 
