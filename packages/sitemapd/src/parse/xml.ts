@@ -40,6 +40,52 @@ const CHANGEFREQ_OPEN = '<changefreq>'
 const CHANGEFREQ_CLOSE = '</changefreq>'
 const PRIORITY_OPEN = '<priority>'
 const PRIORITY_CLOSE = '</priority>'
+const XML_NAMED_ENTITIES = new Map<string, string>([
+  ['amp', '&'],
+  ['lt', '<'],
+  ['gt', '>'],
+  ['quot', '"'],
+  ['apos', '\''],
+])
+const XML_ENTITY_PATTERN = /&(?:#([^;&]*)|([a-z]+));/gi
+const XML_HEX_CHAR_REF = /^x([\da-fA-F]+)$/
+const XML_DEC_CHAR_REF = /^(\d+)$/
+
+function isValidXmlCodePoint(codePoint: number): boolean {
+  return codePoint === 0x09
+    || codePoint === 0x0A
+    || codePoint === 0x0D
+    || (codePoint >= 0x20 && codePoint <= 0xD7FF)
+    || (codePoint >= 0xE000 && codePoint <= 0xFFFD)
+    || (codePoint >= 0x10000 && codePoint <= 0x10FFFF)
+}
+
+function decodeXmlEntities(value: string): string {
+  if (!value.includes('&'))
+    return value
+  return value.replace(XML_ENTITY_PATTERN, (match, numeric: string | undefined, named: string | undefined) => {
+    if (named !== undefined)
+      return XML_NAMED_ENTITIES.get(named) ?? match
+    const hex = XML_HEX_CHAR_REF.exec(numeric!)
+    const dec = hex ? null : XML_DEC_CHAR_REF.exec(numeric!)
+    if (!hex && !dec)
+      throw new Error(`Invalid XML numeric character reference: ${match}`)
+    const codePoint = hex
+      ? Number.parseInt(hex[1]!, 16)
+      : Number.parseInt(dec![1]!, 10)
+    if (!isValidXmlCodePoint(codePoint))
+      throw new Error(`Invalid XML numeric character reference: ${match}`)
+    return String.fromCodePoint(codePoint)
+  })
+}
+
+const xmlEntityDecoder = {
+  setExternalEntities() {},
+  addInputEntities() {},
+  reset() {},
+  setXmlVersion() {},
+  decode: decodeXmlEntities,
+}
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -47,6 +93,7 @@ const parser = new XMLParser({
   parseAttributeValue: false,
   parseTagValue: false,
   trimValues: true,
+  entityDecoder: xmlEntityDecoder,
   isArray: name => ARRAY_TAGS.has(name),
 })
 

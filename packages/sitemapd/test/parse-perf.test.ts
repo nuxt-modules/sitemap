@@ -58,6 +58,22 @@ describe('parse performance', () => {
     const growth = large.ms / Math.max(small.ms, 1)
     expect(growth).toBeLessThan(10)
   }, 60_000)
+
+  it('scans repeated unterminated numeric entity prefixes in linear time', async () => {
+    const repeated = '&#'.repeat(100_000)
+    const xml = `<urlset xmlns:xhtml="http://www.w3.org/1999/xhtml"><url><loc>https://example-shop.com/</loc><xhtml:link rel="alternate" hreflang="en" href="https://example-shop.com/?q=${repeated}" /></url></urlset>`
+    const started = performance.now()
+    const result = await collectSitemap(xml)
+    const ms = performance.now() - started
+
+    expect(result._tag).toBe('document')
+    if (result._tag === 'document') {
+      expect(result.document._tag).toBe('urlset')
+      if (result.document._tag === 'urlset')
+        expect(result.document.entries[0]?.extensions?.alternatives?.[0]?.href).toBe(`https://example-shop.com/?q=${repeated}`)
+    }
+    expect(ms).toBeLessThan(1000)
+  }, 30_000)
 })
 
 // Regression guard for a quadratic robots.txt scan. The Sitemap pattern used
