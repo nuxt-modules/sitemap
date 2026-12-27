@@ -437,6 +437,162 @@ describe('parseHtmlExtractSitemapMeta', () => {
     expect(none).toBe(null)
   })
 
+  it.each([
+    ['googlebot', 'noindex', true],
+    ['googlebot', 'noindex, follow', true],
+    ['googlebot', 'NOINDEX, nofollow', true],
+    ['googlebot', 'none', true],
+    ['Googlebot', 'noindex', true],
+    ['googlebot', 'index, follow', false],
+    ['googlebot', 'nosnippet', false],
+    ['robots', 'max-image-preview:none', false],
+  ])('meta name="%s" content="%s" blocked=%s', (name, content, blocked) => {
+    const result = parseHtmlExtractSitemapMeta(`<head><meta name="${name}" content="${content}"></head>`)
+    if (blocked)
+      expect(result).toBe(null)
+    else
+      expect(result).not.toBe(null)
+  })
+
+  describe('canonical parity', () => {
+    const resolveUrl = (s: string) => s.startsWith('/') ? `https://example.com${s}` : s
+
+    it.each([
+      {
+        label: 'self-referencing absolute canonical',
+        href: 'https://example.com/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'self-referencing relative canonical',
+        href: '/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'self-referencing protocol-relative canonical',
+        href: '//example.com/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'self-referencing canonical with uppercase host and scheme',
+        href: 'HTTPS://EXAMPLE.COM/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'self-referencing canonical with hash fragment',
+        href: 'https://example.com/about#team',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'root canonical without trailing slash vs root route',
+        href: 'https://example.com',
+        options: { route: '/', canonicalUrl: 'https://example.com/', resolveUrl },
+      },
+      {
+        label: 'trailing slash normalized when trailingSlash is true',
+        href: 'https://example.com/about/',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about/', trailingSlash: true, resolveUrl },
+      },
+      {
+        label: 'trailing slash normalized when trailingSlash is false',
+        href: 'https://example.com/about/',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', trailingSlash: false, resolveUrl },
+      },
+      {
+        label: 'relative route option without site origin matches absolute canonical with same path',
+        href: 'https://example.com/about',
+        options: { route: '/about' },
+      },
+      {
+        label: 'route resolved via resolveUrl matches self canonical',
+        href: 'https://example.com/about',
+        options: { route: '/about', resolveUrl },
+      },
+      {
+        label: 'canonical with baseURL matches expected canonicalUrl',
+        href: '/base/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/base/about', resolveUrl },
+      },
+    ])('keeps page for $label', ({ href, options }) => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="${href}">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, { lastmod: true, ...options })
+      expect(output).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it.each([
+      {
+        label: 'different path (absolute)',
+        href: 'https://example.com/other',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'different path (relative)',
+        href: '/other',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'different host',
+        href: 'https://other.example/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'different protocol',
+        href: 'http://example.com/about',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'query-param canonical on clean route',
+        href: 'https://example.com/about?page=2',
+        options: { route: '/about', canonicalUrl: 'https://example.com/about', resolveUrl },
+      },
+      {
+        label: 'relative query-param canonical',
+        href: '?sort=popular',
+        options: { route: '/products', canonicalUrl: 'https://example.com/products', resolveUrl },
+      },
+      {
+        label: 'different path with route-only option (no origin)',
+        href: 'https://example.com/other',
+        options: { route: '/about' },
+      },
+      {
+        label: 'different host when route resolved via resolveUrl',
+        href: 'https://other.example/about',
+        options: { route: '/about', resolveUrl },
+      },
+    ])('excludes page for $label', ({ href, options }) => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="${href}">
+        </head>
+      `, options)
+      expect(output).toBe(null)
+    })
+
+    it('does not exclude canonical mismatch when neither route nor canonicalUrl is provided', () => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://other.example/somewhere-else">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `)
+      expect(output).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it('keeps page without a canonical link when route is provided', () => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, { lastmod: true, route: '/about', canonicalUrl: 'https://example.com/about' })
+      expect(output).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+  })
+
   it('extracts alternatives from hreflang links', () => {
     const output = parseHtmlExtractSitemapMeta(`
     <head>

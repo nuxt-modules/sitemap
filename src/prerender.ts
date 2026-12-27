@@ -11,8 +11,9 @@ import { MessageChannel, Worker } from 'node:worker_threads'
 import { useNuxt } from '@nuxt/kit'
 import { colors } from 'consola/utils'
 import { defu } from 'defu'
-import { withSiteUrl } from 'nuxt-site-config/kit'
-import { withBase } from 'ufo'
+import { useSiteConfig, withSiteUrl } from 'nuxt-site-config/kit'
+import { resolveSitePath } from 'nuxt-site-config/urls'
+import { withBase, withHttps } from 'ufo'
 import { splitForLocales } from './runtime/utils-pure.ts'
 import { isNuxtGenerate } from './utils-internal/kit.ts'
 import { parseHtmlExtractSitemapMeta } from './utils/parseHtmlExtractSitemapMeta.ts'
@@ -105,6 +106,29 @@ export async function readSourcesFromFilesystem(filename) {
         return
       }
 
+      const siteConfig = useSiteConfig(nuxt)
+      let canonicalUrl: string | undefined
+      if (typeof route._sitemap === 'object' && typeof route._sitemap?.loc === 'string' && /^https?:\/\//i.test(route._sitemap.loc)) {
+        canonicalUrl = route._sitemap.loc
+      }
+      else if (!options.autoI18n?.multiDomainLocales) {
+        let localeDomain: string | undefined
+        if (options.autoI18n?.differentDomains && localeCodes) {
+          const [matchedLocale] = splitForLocales(route.route, localeCodes)
+          const locale = matchedLocale || options.autoI18n.defaultLocale
+          localeDomain = options.autoI18n.locales.find(l => l.code === locale)?.domain
+        }
+        canonicalUrl = localeDomain
+          ? resolveSitePath(route.route, {
+              absolute: true,
+              siteUrl: withHttps(localeDomain),
+              trailingSlash: siteConfig.trailingSlash,
+              base: nuxt.options.app.baseURL || '/',
+              withBase: true,
+            })
+          : withSiteUrl(route.route, { withBase: true })
+      }
+
       const extractedMeta = parseHtmlExtractSitemapMeta(html, {
         images: options.discoverImages,
         videos: options.discoverVideos,
@@ -114,6 +138,9 @@ export async function readSourcesFromFilesystem(filename) {
         // based on i18n config instead of extracting from HTML (which can be incomplete)
         // when autoI18n is explicitly disabled, don't extract alternatives from HTML at all
         alternatives: !options.autoI18n && !options.hasDisabledAutoI18n,
+        route: route.route,
+        canonicalUrl,
+        trailingSlash: siteConfig.trailingSlash,
         resolveUrl(s) {
           // if the match is relative
           return s.startsWith('/') ? withSiteUrl(s) : s

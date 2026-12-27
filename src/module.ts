@@ -51,7 +51,19 @@ import {
   splitPathForI18nLocales,
 } from './utils-internal/i18n.ts'
 import { createNitroPromise, getNuxtModuleOptions, isNuxtGenerate, resolveContentProvider, resolveNitroPreset, setupContentRuntime } from './utils-internal/kit.ts'
-import { convertNuxtPagesToSitemapEntries, generateExtraRoutesFromNuxtConfig, needsRootChunkMiddleware, resolveExcludedAppSources, resolveIgnoredMultiSitemapKeys, resolvePageMetaExcludedPaths, resolveUrls } from './utils-internal/nuxtSitemap.ts'
+import {
+  convertNuxtPagesToSitemapEntries,
+  findDroppedI18nPageRoutes,
+  formatI18nPagesDropWarning,
+  formatMissingContentSitemapSchemaWarning,
+  generateExtraRoutesFromNuxtConfig,
+  needsRootChunkMiddleware,
+  resolveExcludedAppSources,
+  resolveIgnoredMultiSitemapKeys,
+  resolvePageMetaExcludedPaths,
+  resolveUrls,
+  shouldWarnMissingContentSitemapSchema,
+} from './utils-internal/nuxtSitemap.ts'
 import { hasDataSitemapIgnore, isAriaHidden, isIgnoredSitemapImage } from './utils/parseHtmlExtractSitemapMeta.ts'
 
 declare global {
@@ -251,6 +263,9 @@ export default defineNuxtModule<ModuleOptions>({
     const hasDisabledAutoI18n = typeof config.autoI18n === 'boolean' && !config.autoI18n
     let normalisedLocales: AutoI18nConfig['locales'] = []
     let usingI18nPages = false
+    let autoExcludedNuxtPagesForI18n = false
+    let i18nPagesSourceUrls: NonNullable<SitemapSourceBase['urls']> = []
+    let warnedI18nPagesDrop = false
     const i18nModule = ['@nuxtjs/i18n', 'nuxt-i18n-micro'].find(s => hasNuxtModule(s))
     if (i18nModule) {
       const i18nVersion = await getNuxtModuleVersion(i18nModule)
@@ -323,9 +338,12 @@ export default defineNuxtModule<ModuleOptions>({
           }
         }
         appGlobalSources.push(i18nPagesSources)
+        i18nPagesSourceUrls = i18nPagesSources.urls!
         // pages will be wrong
-        if (Array.isArray(config.excludeAppSources))
+        if (Array.isArray(config.excludeAppSources) && !config.excludeAppSources.includes('nuxt:pages')) {
           config.excludeAppSources.push('nuxt:pages')
+          autoExcludedNuxtPagesForI18n = true
+        }
       }
       else {
         if (!normalisedLocales.length)
@@ -531,6 +549,9 @@ export default defineNuxtModule<ModuleOptions>({
       logger.warn('Nuxt Content v2 is not supported, so its pages are not in the sitemap. Upgrade to Nuxt Content v3.')
     const isComarkContent = contentProvider._tag === 'Comark'
     const nuxtV3Collections = new Set<string>()
+    const warnedMissingSitemapSchemaCollections = new Set<string>()
+    const isContentSourceExcluded = config.excludeAppSources === true
+      || (Array.isArray(config.excludeAppSources) && config.excludeAppSources.includes('@nuxt/content@v3:urls'))
     setupContentRuntime(contentProvider, nuxt)
 
     // Both @nuxt/content v3 and comark-content fire this hook with the same context
@@ -554,6 +575,10 @@ export default defineNuxtModule<ModuleOptions>({
             return
           }
           if (options.requireCollectionField && (!ctx.collection.fields || !('sitemap' in ctx.collection.fields))) {
+            if (!nuxt.options._prepare && !isContentSourceExcluded && shouldWarnMissingContentSitemapSchema(ctx.collection, warnedMissingSitemapSchemaCollections)) {
+              warnedMissingSitemapSchemaCollections.add(ctx.collection.name)
+              logger.warn(formatMissingContentSitemapSchemaWarning(ctx.collection.name))
+            }
             ctx.content.sitemap = null
             return
           }
@@ -1009,6 +1034,15 @@ export default defineNuxtModule<ModuleOptions>({
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
       })
+      if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && pages.length > 0) {
+        const droppedRoutes = findDroppedI18nPageRoutes(dedupedPageSource, i18nPagesSourceUrls, {
+          pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined,
+        })
+        if (droppedRoutes.length > 0) {
+          warnedI18nPagesDrop = true
+          logger.warn(formatI18nPagesDropWarning(i18nModule!, droppedRoutes))
+        }
+      }
       if (!resolvedConfigUrls && config.urls) {
         const urls = await resolveUrls(config.urls, { path: 'sitemap:urls', logger })
         if (urls.length) {

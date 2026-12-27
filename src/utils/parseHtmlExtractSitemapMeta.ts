@@ -1,6 +1,7 @@
 import type { ElementNode } from 'ultrahtml'
 import type { ResolvedSitemapUrl, SitemapUrl, VideoEntry } from '../runtime/types'
-import { parseURL } from 'ufo'
+import { fixSlashes } from 'nuxt-site-config/urls'
+import { parseURL, withLeadingSlash } from 'ufo'
 import { ELEMENT_NODE, parse, walkSync } from 'ultrahtml'
 
 // eslint-disable-next-line no-control-regex
@@ -118,7 +119,67 @@ function hasIgnoredImageAncestor(element: ElementNode): boolean {
   return false
 }
 
-export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: boolean, videos?: boolean, lastmod?: boolean, alternatives?: boolean, resolveUrl?: (s: string) => string }): Partial<SitemapUrl> | null {
+const HTTP_PROTOCOL_RE = /^https?:\/\//i
+
+function isBlockingRobotsMeta(content: string): boolean {
+  return content
+    .split(',')
+    .some((directive) => {
+      const trimmed = directive.trim()
+      if (!trimmed || trimmed.includes(':'))
+        return false
+      return trimmed.split(/\s+/).some(token => token === 'noindex' || token === 'none')
+    })
+}
+
+function isCanonicalMismatch(canonicalHref: string, options: ParseHtmlExtractSitemapMetaOptions): boolean {
+  const expectedRaw = options.canonicalUrl ?? (
+    options.route
+      ? (options.route.startsWith('/') && options.resolveUrl ? options.resolveUrl(options.route) : options.route)
+      : undefined
+  )
+  if (!expectedRaw)
+    return false
+
+  const hasExpectedOrigin = HTTP_PROTOCOL_RE.test(expectedRaw)
+  let expected: URL
+  let canonical: URL
+  try {
+    expected = hasExpectedOrigin
+      ? new URL(expectedRaw)
+      : new URL(withLeadingSlash(expectedRaw), 'http://localhost')
+    canonical = new URL(canonicalHref, expected)
+  }
+  catch {
+    return false
+  }
+
+  if (canonical.protocol !== 'http:' && canonical.protocol !== 'https:')
+    return false
+
+  if (hasExpectedOrigin && canonical.origin !== expected.origin)
+    return true
+
+  if (canonical.search !== expected.search)
+    return true
+
+  const expectedPath = fixSlashes(options.trailingSlash, expected.pathname)
+  const canonicalPath = fixSlashes(options.trailingSlash, canonical.pathname)
+  return canonicalPath !== expectedPath
+}
+
+export interface ParseHtmlExtractSitemapMetaOptions {
+  images?: boolean
+  videos?: boolean
+  lastmod?: boolean
+  alternatives?: boolean
+  resolveUrl?: (s: string) => string
+  route?: string
+  canonicalUrl?: string
+  trailingSlash?: boolean
+}
+
+export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExtractSitemapMetaOptions): Partial<SitemapUrl> | null {
   options = options || { images: true, videos: true, lastmod: true, alternatives: true }
   const payload: Partial<SitemapUrl> = {}
   const resolveUrl = options?.resolveUrl || ((s: string) => s)
@@ -139,6 +200,7 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: b
   const videoSources = new Map<ElementNode, string[]>()
   let articleModifiedTime: string | undefined
   const alternatives: ResolvedSitemapUrl['alternatives'] = []
+  let canonicalHref: string | undefined
   let isBlocked = false
 
   // First pass: find main element and collect document-level elements
@@ -152,11 +214,11 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: b
         mainElement = element
       }
 
-      // Check for blocking meta tags
+      // Check for blocking meta tags (robots and googlebot)
       if (element.name === 'meta') {
         const name = sanitizeString(attrs.name).toLowerCase()
         const content = sanitizeString(attrs.content).toLowerCase()
-        if (name === 'robots' && (content.includes('noindex') || content.includes('none'))) {
+        if ((name === 'robots' || name === 'googlebot') && isBlockingRobotsMeta(content)) {
           isBlocked = true
         }
       }
@@ -173,32 +235,44 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: b
         }
       }
 
-      // Collect alternative links (document-level)
-      if (options?.alternatives && element.name === 'link') {
+      if (element.name === 'link') {
         const rel = sanitizeString(attrs.rel)
         const href = sanitizeString(attrs.href)
-        const hreflang = sanitizeString(attrs.hreflang)
-        if (rel === 'alternate' && href && hreflang && isValidUrl(href)) {
-          // Validate hreflang format (language codes)
-          const hreflangPattern = /^[a-z]{2}(?:-[A-Z]{2})?$|^x-default$/
-          if (hreflangPattern.test(hreflang)) {
-            try {
-              const parsed = parseURL(href)
-              if (parsed.pathname) {
-                alternatives.push({
-                  hreflang,
-                  href: parsed.pathname,
-                })
+
+        // Collect first canonical link for parity check
+        if (!canonicalHref && href && rel.toLowerCase().split(/\s+/).includes('canonical')) {
+          canonicalHref = href
+        }
+
+        // Collect alternative links (document-level)
+        if (options?.alternatives) {
+          const hreflang = sanitizeString(attrs.hreflang)
+          if (rel === 'alternate' && href && hreflang && isValidUrl(href)) {
+            // Validate hreflang format (language codes)
+            const hreflangPattern = /^[a-z]{2}(?:-[A-Z]{2})?$|^x-default$/
+            if (hreflangPattern.test(hreflang)) {
+              try {
+                const parsed = parseURL(href)
+                if (parsed.pathname) {
+                  alternatives.push({
+                    hreflang,
+                    href: parsed.pathname,
+                  })
+                }
               }
-            }
-            catch {
-              // Skip invalid URLs
+              catch {
+                // Skip invalid URLs
+              }
             }
           }
         }
       }
     }
   })
+
+  if (isBlocked || (canonicalHref && isCanonicalMismatch(canonicalHref, options))) {
+    return null
+  }
 
   // Second pass: traverse search scope for content elements
   const searchScope = mainElement || doc
@@ -368,11 +442,6 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: { images?: b
 
   if (options?.alternatives && alternatives.length > 0 && (alternatives.length > 1 || alternatives[0]?.hreflang !== 'x-default')) {
     payload.alternatives = alternatives
-  }
-
-  // Return null if blocked from indexing
-  if (isBlocked) {
-    return null
   }
 
   return payload

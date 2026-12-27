@@ -7,7 +7,7 @@ import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { importModule, resolveModule, useNuxt } from '@nuxt/kit'
 import { defu } from 'defu'
-import { withBase, withHttps } from 'ufo'
+import { joinURL, parseURL, withBase, withHttps, withLeadingSlash, withoutTrailingSlash } from 'ufo'
 import { createPathFilter, robotsBlocksIndexing } from '../runtime/utils-pure.ts'
 import { expandCompactLocaleRoute } from './i18n.ts'
 
@@ -344,4 +344,83 @@ export function resolveExcludedAppSources(
       excluded.push(source as AppSourceContext)
   }
   return excluded
+}
+
+function normalizeRoutePath(raw: string): string {
+  const pathname = parseURL(raw).pathname || '/'
+  return withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+}
+
+/**
+ * Find static page routes omitted because `i18n.pages` auto-excluded `nuxt:pages`.
+ */
+export function findDroppedI18nPageRoutes(
+  pageSource: SitemapUrlInput[],
+  i18nPageUrls: SitemapUrlInput[],
+  options?: {
+    pages?: Record<string, Record<string, string | false>>
+  },
+): string[] {
+  const covered = new Set<string>()
+  const addPath = (raw: string | undefined) => {
+    if (!raw)
+      return
+    covered.add(normalizeRoutePath(raw))
+  }
+  for (const entry of i18nPageUrls) {
+    if (typeof entry === 'string') {
+      addPath(entry)
+      continue
+    }
+    addPath(entry.loc)
+    for (const alt of entry.alternatives || []) {
+      if (typeof alt.href === 'string')
+        addPath(alt.href)
+    }
+  }
+  if (options?.pages) {
+    for (const pageLocales of Object.values(options.pages)) {
+      for (const [localeCode, customPath] of Object.entries(pageLocales)) {
+        if (typeof customPath !== 'string' || customPath.includes('['))
+          continue
+        addPath(customPath)
+        addPath(joinURL('/', localeCode, customPath))
+      }
+    }
+  }
+  const dropped: string[] = []
+  const seen = new Set<string>()
+  for (const entry of pageSource) {
+    const loc = typeof entry === 'string' ? entry : entry.loc
+    if (!loc)
+      continue
+    const normalized = normalizeRoutePath(loc)
+    if (covered.has(normalized) || seen.has(normalized))
+      continue
+    seen.add(normalized)
+    dropped.push(loc)
+  }
+  return dropped
+}
+
+export function formatI18nPagesDropWarning(i18nModule: string, droppedRoutes: string[]): string {
+  const sample = droppedRoutes.slice(0, 3).map(r => `\`${r}\``).join(', ')
+  const extra = droppedRoutes.length > 3 ? ` (+${droppedRoutes.length - 3} more)` : ''
+  const count = droppedRoutes.length
+  return `\`${i18nModule}\` \`pages\` config excludes the \`nuxt:pages\` sitemap source, omitting ${count} page route${count === 1 ? '' : 's'} (${sample}${extra}). Add them to \`i18n.pages\` or set \`sitemap: { autoI18n: false }\` to include them.`
+}
+
+export function shouldWarnMissingContentSitemapSchema(
+  collection: { name?: string, type?: string, private?: boolean, fields?: Record<string, unknown> },
+  warned: Set<string>,
+): boolean {
+  if (!collection.name || warned.has(collection.name))
+    return false
+  if (collection.type !== 'page' || collection.private)
+    return false
+  return !collection.fields || !('sitemap' in collection.fields)
+}
+
+export function formatMissingContentSitemapSchemaWarning(collectionName: string): string {
+  return `@nuxt/content collection \`${collectionName}\` has no \`sitemap\` schema field, so its pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to its schema to include them. See https://nuxtseo.com/sitemap/guides/content`
 }

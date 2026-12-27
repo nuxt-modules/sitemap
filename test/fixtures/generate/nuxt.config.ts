@@ -35,7 +35,7 @@ export default defineNuxtConfig({
     },
     prerender: {
       crawlLinks: true,
-      routes: ['/', '/about', '/noindex', '/hidden', '/sub/page', '/private/one', '/private/public', '/dynamic/public', '/optional', '/optional/one', '/repeated/one/two', '/mixed/prefix-one', '/numeric/42', '/nested/private/one'],
+      routes: ['/', '/about', '/noindex', '/googlebot-noindex', '/non-canonical', '/hidden', '/sub/page', '/private/one', '/private/public', '/dynamic/public', '/optional', '/optional/one', '/repeated/one/two', '/mixed/prefix-one', '/numeric/42', '/nested/private/one'],
     },
   },
 
