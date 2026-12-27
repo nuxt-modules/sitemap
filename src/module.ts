@@ -53,6 +53,7 @@ import {
 import { createNitroPromise, getNuxtModuleOptions, isNuxtGenerate, resolveContentProvider, resolveNitroPreset, setupContentRuntime } from './utils-internal/kit.ts'
 import {
   convertNuxtPagesToSitemapEntries,
+  filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
   formatI18nPagesDropWarning,
   formatMissingContentSitemapSchemaWarning,
@@ -1030,14 +1031,26 @@ export default defineNuxtModule<ModuleOptions>({
           prerenderUrlsFinal[i] = defu(entry, pageEntry) as typeof entry
         }
       }
+      const prerenderExcludedPaths = new Set(
+        prerenderedRoutes
+          .filter(isValidPrerenderRoute)
+          .filter(r => typeof r._sitemap === 'object' && r._sitemap !== null && r._sitemap._sitemap === false)
+          .map(r => r.route),
+      )
       const dedupedPageSource = pageSource.filter((p) => {
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
       })
       if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && pages.length > 0) {
-        const droppedRoutes = findDroppedI18nPageRoutes(dedupedPageSource, i18nPagesSourceUrls, {
-          pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined,
-        })
+        const i18nPagesSourceExcluded = Array.isArray(excludedAppSources)
+          && excludedAppSources.includes(`${i18nModule}:pages` as AppSourceContext)
+        const droppedRoutes = findDroppedI18nPageRoutes(
+          dedupedPageSource,
+          i18nPagesSourceExcluded ? [] : i18nPagesSourceUrls,
+          i18nPagesSourceExcluded
+            ? undefined
+            : { pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined },
+        )
         if (droppedRoutes.length > 0) {
           warnedI18nPagesDrop = true
           logger.warn(formatI18nPagesDropWarning(i18nModule!, droppedRoutes))
@@ -1070,7 +1083,9 @@ export default defineNuxtModule<ModuleOptions>({
         ...(excludedAppSources === true
           ? []
           : [
-              ...appGlobalSources,
+              ...appGlobalSources.map(source => source.urls?.length && prerenderExcludedPaths.size
+                ? { ...source, urls: filterExcludedSourceUrls(source.urls, prerenderExcludedPaths) }
+                : source),
               {
                 context: {
                   name: 'nuxt:pages',
@@ -1089,7 +1104,7 @@ export default defineNuxtModule<ModuleOptions>({
                     'Can be disabled with `{ excludeAppSources: [\'nuxt:route-rules\'] }`.',
                   ],
                 },
-                urls: routeRules,
+                urls: filterExcludedSourceUrls(routeRules, prerenderExcludedPaths),
               },
               {
                 context: {

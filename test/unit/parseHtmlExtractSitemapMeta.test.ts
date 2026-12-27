@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolvePrerenderCanonicalUrl } from '../../src/prerender'
+import { resolvePrerenderCanonicalTarget } from '../../src/prerender'
 import { parseHtmlExtractSitemapMeta } from '../../src/utils/parseHtmlExtractSitemapMeta'
 
 describe('parseHtmlExtractSitemapMeta', () => {
@@ -619,8 +619,8 @@ describe('parseHtmlExtractSitemapMeta', () => {
       expect(mismatched).toBe(null)
     })
 
-    it('resolves multiDomainLocales prerender routes without pinning site.url origin', () => {
-      const canonicalUrl = resolvePrerenderCanonicalUrl(
+    it('resolves multiDomainLocales prerender routes against configured domain origins', () => {
+      const target = resolvePrerenderCanonicalTarget(
         { route: '/about' },
         {
           siteUrl: 'https://english-brand.com',
@@ -630,13 +630,16 @@ describe('parseHtmlExtractSitemapMeta', () => {
             defaultLocale: 'en',
             strategy: 'prefix_except_default',
             locales: [
-              { code: 'en', _hreflang: 'en', _sitemap: 'en' },
-              { code: 'de', _hreflang: 'de', _sitemap: 'de' },
+              { code: 'en', domains: ['english-brand.com', 'german-brand.de'], _hreflang: 'en', _sitemap: 'en' },
+              { code: 'de', domains: ['english-brand.com', 'german-brand.de'], _hreflang: 'de', _sitemap: 'de' },
             ],
           },
         },
       )
-      expect(canonicalUrl).toBe('/about')
+      expect(target).toEqual({
+        canonicalUrl: '/about',
+        allowedOrigins: ['https://english-brand.com', 'https://german-brand.de'],
+      })
 
       const kept = parseHtmlExtractSitemapMeta(`
         <head>
@@ -646,25 +649,36 @@ describe('parseHtmlExtractSitemapMeta', () => {
       `, {
         lastmod: true,
         route: '/about',
-        canonicalUrl,
+        ...target,
         resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
       })
       expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
 
-      const excluded = parseHtmlExtractSitemapMeta(`
+      const excludedPath = parseHtmlExtractSitemapMeta(`
         <head>
           <link rel="canonical" href="https://german-brand.de/other">
         </head>
       `, {
         route: '/about',
-        canonicalUrl,
+        ...target,
         resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
       })
-      expect(excluded).toBe(null)
+      expect(excludedPath).toBe(null)
+
+      const excludedExternalHost = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://external.example/about">
+        </head>
+      `, {
+        route: '/about',
+        ...target,
+        resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
+      })
+      expect(excludedExternalHost).toBe(null)
     })
 
     it('resolves differentDomains locale origin for prerender canonical checks', () => {
-      const canonicalUrl = resolvePrerenderCanonicalUrl(
+      const target = resolvePrerenderCanonicalTarget(
         { route: '/fr/a-propos' },
         {
           siteUrl: 'https://nuxtseo.com',
@@ -681,7 +695,66 @@ describe('parseHtmlExtractSitemapMeta', () => {
           },
         },
       )
-      expect(canonicalUrl).toBe('https://fr.nuxtseo.com/fr/a-propos')
+      expect(target).toEqual({ canonicalUrl: 'https://fr.nuxtseo.com/fr/a-propos' })
+    })
+
+    it('resolves relative canonical URLs against the document base element', () => {
+      const mismatched = parseHtmlExtractSitemapMeta(`
+        <head>
+          <base href="/">
+          <link rel="canonical" href="about">
+        </head>
+      `, {
+        route: '/docs/about',
+        canonicalUrl: 'https://example.com/docs/about',
+      })
+      expect(mismatched).toBe(null)
+
+      const matched = parseHtmlExtractSitemapMeta(`
+        <head>
+          <base href="/docs/">
+          <link rel="canonical" href="about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/docs/about',
+        canonicalUrl: 'https://example.com/docs/about',
+      })
+      expect(matched).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it('ignores canonical and base links inside body or inert template elements', () => {
+      const bodyCanonical = parseHtmlExtractSitemapMeta(`
+        <html>
+          <head>
+            <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+          </head>
+          <body>
+            <link rel="canonical" href="https://example.com/other">
+          </body>
+        </html>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(bodyCanonical).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const templateCanonical = parseHtmlExtractSitemapMeta(`
+        <html>
+          <head>
+            <template><link rel="canonical" href="https://example.com/other"></template>
+            <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+          </head>
+          <body></body>
+        </html>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(templateCanonical).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
     })
   })
 

@@ -352,6 +352,24 @@ function normalizeRoutePath(raw: string): string {
 }
 
 /**
+ * Filter static app source URLs against routes excluded during prerendering
+ * (redirects, robots/googlebot noindex, or non-canonical pages).
+ */
+export function filterExcludedSourceUrls<T extends SitemapUrlInput>(urls: T[], excludedPaths: ReadonlySet<string>): T[] {
+  if (!excludedPaths.size || !urls.length)
+    return urls
+  const normalizedExcluded = new Set<string>()
+  for (const path of excludedPaths)
+    normalizedExcluded.add(normalizeRoutePath(path))
+  return urls.filter((entry) => {
+    const loc = typeof entry === 'string' ? entry : entry.loc
+    if (!loc)
+      return true
+    return !normalizedExcluded.has(normalizeRoutePath(loc))
+  })
+}
+
+/**
  * Find static page routes omitted because `i18n.pages` auto-excluded `nuxt:pages`.
  */
 export function findDroppedI18nPageRoutes(

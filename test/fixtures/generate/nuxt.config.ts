@@ -14,6 +14,9 @@ export default defineNuxtConfig({
     '/foo-redirect': {
       redirect: '/foo',
     },
+    '/non-canonical': {
+      headers: { 'x-test': '1' },
+    },
     '/sub/page': {
       sitemap: {
         changefreq: 'weekly',

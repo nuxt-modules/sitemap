@@ -35,8 +35,18 @@ export function includesSitemapRoot(sitemapName: string, routes: string[]) {
 }
 
 const NuxtRedirectHtmlRegex = /<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=([^"]+)"><\/head><\/html>/ // eslint-disable-line regexp/no-unused-capturing-group
+const HTTP_PROTOCOL_RE = /^https?:\/\//i
 
-export function resolvePrerenderCanonicalUrl(
+function toOrigin(domainOrUrl: string): string | undefined {
+  try {
+    return new URL(HTTP_PROTOCOL_RE.test(domainOrUrl) ? domainOrUrl : withHttps(domainOrUrl)).origin
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function resolvePrerenderCanonicalTarget(
   route: { route: string, _sitemap?: unknown },
   context: {
     siteUrl?: string
@@ -45,24 +55,42 @@ export function resolvePrerenderCanonicalUrl(
     autoI18n?: ModuleRuntimeConfig['autoI18n']
     localeCodes?: Set<string>
   },
-): string {
+): { canonicalUrl: string, allowedOrigins?: string[] } {
   const loc = typeof route._sitemap === 'object' && route._sitemap !== null && 'loc' in route._sitemap
     ? (route._sitemap as { loc?: unknown }).loc
     : undefined
-  if (typeof loc === 'string' && /^https?:\/\//i.test(loc))
-    return loc
+  if (typeof loc === 'string' && HTTP_PROTOCOL_RE.test(loc))
+    return { canonicalUrl: loc }
 
   const base = context.baseURL || '/'
   if (context.autoI18n?.multiDomainLocales) {
     // Multi-domain routes have no single build-time host: return a relative path
-    // so canonical parity compares path/query without pinning site.url's origin.
-    return resolveSitePath(route.route, {
+    // with the configured domain origins so canonical parity accepts those hosts
+    // while still rejecting unrelated external hosts.
+    const canonicalUrl = resolveSitePath(route.route, {
       absolute: false,
       siteUrl: '',
       trailingSlash: context.trailingSlash,
       base,
       withBase: true,
     })
+    const origins = new Set<string>()
+    const addLocaleDomains = (locale: ModuleRuntimeConfig['autoI18n'] extends infer T ? T extends { locales: (infer L)[] } ? L : never : never) => {
+      for (const domain of [...(locale.domains || []), ...(locale.defaultForDomains || []), ...(locale.domain ? [locale.domain] : [])]) {
+        const origin = toOrigin(domain)
+        if (origin)
+          origins.add(origin)
+      }
+    }
+    const matchedCode = context.localeCodes ? splitForLocales(route.route, context.localeCodes)[0] : null
+    const matchedLocale = matchedCode ? context.autoI18n.locales.find(l => l.code === matchedCode) : undefined
+    if (matchedLocale)
+      addLocaleDomains(matchedLocale)
+    if (origins.size === 0) {
+      for (const locale of context.autoI18n.locales)
+        addLocaleDomains(locale)
+    }
+    return origins.size > 0 ? { canonicalUrl, allowedOrigins: Array.from(origins) } : { canonicalUrl }
   }
 
   let localeDomain: string | undefined
@@ -71,13 +99,15 @@ export function resolvePrerenderCanonicalUrl(
     const locale = matchedLocale || context.autoI18n.defaultLocale
     localeDomain = context.autoI18n.locales.find(l => l.code === locale)?.domain
   }
-  return resolveSitePath(route.route, {
-    absolute: true,
-    siteUrl: localeDomain ? withHttps(localeDomain) : (context.siteUrl || ''),
-    trailingSlash: context.trailingSlash,
-    base,
-    withBase: true,
-  })
+  return {
+    canonicalUrl: resolveSitePath(route.route, {
+      absolute: true,
+      siteUrl: localeDomain ? withHttps(localeDomain) : (context.siteUrl || ''),
+      trailingSlash: context.trailingSlash,
+      base,
+      withBase: true,
+    }),
+  }
 }
 
 export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
@@ -151,7 +181,7 @@ export async function readSourcesFromFilesystem(filename) {
       }
 
       const siteConfig = useSiteConfig(nuxt)
-      const canonicalUrl = resolvePrerenderCanonicalUrl(route, {
+      const { canonicalUrl, allowedOrigins } = resolvePrerenderCanonicalTarget(route, {
         siteUrl: siteConfig.url,
         trailingSlash: siteConfig.trailingSlash,
         baseURL: nuxt.options.app.baseURL,
@@ -170,6 +200,7 @@ export async function readSourcesFromFilesystem(filename) {
         alternatives: !options.autoI18n && !options.hasDisabledAutoI18n,
         route: route.route,
         canonicalUrl,
+        allowedOrigins,
         trailingSlash: siteConfig.trailingSlash,
         resolveUrl(s) {
           // if the match is relative

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
   formatI18nPagesDropWarning,
   formatMissingContentSitemapSchemaWarning,
@@ -104,6 +105,22 @@ describe('silent route drop warnings', () => {
       expect(message).toContain('`docs`')
       expect(message).toContain('defineSitemapSchema()')
       expect(message).toContain('https://nuxtseo.com/sitemap/guides/content')
+    })
+  })
+
+  describe('filterExcludedSourceUrls', () => {
+    it('drops string and object entries matching prerender-excluded paths', () => {
+      const excluded = new Set(['/about', '/fr/a-propos'])
+      const filtered = filterExcludedSourceUrls(
+        ['/about', '/about/', '/pricing', { loc: '/fr/a-propos' }, { loc: 'https://example.com/about' }, { loc: '/contact' }],
+        excluded,
+      )
+      expect(filtered).toEqual(['/pricing', { loc: '/contact' }])
+    })
+
+    it('returns original array when no paths are excluded', () => {
+      const urls = ['/about', { loc: '/contact' }]
+      expect(filterExcludedSourceUrls(urls, new Set())).toBe(urls)
     })
   })
 })
