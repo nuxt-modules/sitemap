@@ -3,7 +3,7 @@ import type { AlternativeEntry, AutoI18nConfig, FilterInput } from './types'
 import { createDefu } from 'defu'
 import { computeLocaleAlternates, resolveLocaleFromRoute } from 'nuxtseo-shared/i18n-runtime'
 import { createFilter, createModuleLogger } from 'nuxtseo-shared/utils'
-import { joinURL, parseURL, withHttps, withLeadingSlash, withoutBase } from 'ufo'
+import { joinURL, parseURL, withHttps, withLeadingSlash, withoutBase, withoutTrailingSlash } from 'ufo'
 
 export { createFilter, type CreateFilterOptions } from 'nuxtseo-shared/utils'
 
@@ -204,4 +204,30 @@ export function robotsBlocksIndexing(robots: unknown): boolean {
   if (typeof robots !== 'string')
     return false
   return robots.split(',').some(directive => ROBOTS_BLOCKING_DIRECTIVES.has(directive.trim().toLowerCase()))
+}
+
+function normalizeExcludedPath(raw: string, baseURL?: string): string {
+  let pathname = parseURL(raw).pathname || '/'
+  if (baseURL && baseURL !== '/')
+    pathname = withoutBase(pathname, baseURL)
+  return withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+}
+
+/**
+ * Filter resolved sitemap entries against routes excluded during prerendering
+ * (redirects, robots/googlebot noindex, or non-canonical pages).
+ */
+export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string } | null }>(
+  entries: T[],
+  excludedPaths: Iterable<string>,
+  baseURL?: string,
+): T[] {
+  const excluded = new Set<string>()
+  for (const path of excludedPaths) {
+    if (path)
+      excluded.add(normalizeExcludedPath(path, baseURL))
+  }
+  if (!excluded.size)
+    return entries
+  return entries.filter(entry => !excluded.has(normalizeExcludedPath(entry._path?.pathname || entry.loc, baseURL)))
 }

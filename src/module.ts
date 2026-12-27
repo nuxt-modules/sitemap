@@ -1037,6 +1037,7 @@ export default defineNuxtModule<ModuleOptions>({
           .filter(r => typeof r._sitemap === 'object' && r._sitemap !== null && r._sitemap._sitemap === false)
           .map(r => r.route),
       )
+      const filteredRouteRules = filterExcludedSourceUrls(routeRules, prerenderExcludedPaths)
       const dedupedPageSource = pageSource.filter((p) => {
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
@@ -1044,9 +1045,15 @@ export default defineNuxtModule<ModuleOptions>({
       if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && pages.length > 0) {
         const i18nPagesSourceExcluded = Array.isArray(excludedAppSources)
           && excludedAppSources.includes(`${i18nModule}:pages` as AppSourceContext)
+        const routeRulesSourceExcluded = Array.isArray(excludedAppSources)
+          && excludedAppSources.includes('nuxt:route-rules')
+        const coveredUrls = [
+          ...(i18nPagesSourceExcluded ? [] : i18nPagesSourceUrls),
+          ...(routeRulesSourceExcluded ? [] : filteredRouteRules),
+        ]
         const droppedRoutes = findDroppedI18nPageRoutes(
           dedupedPageSource,
-          i18nPagesSourceExcluded ? [] : i18nPagesSourceUrls,
+          coveredUrls,
           i18nPagesSourceExcluded
             ? undefined
             : { pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined },
@@ -1104,7 +1111,7 @@ export default defineNuxtModule<ModuleOptions>({
                     'Can be disabled with `{ excludeAppSources: [\'nuxt:route-rules\'] }`.',
                   ],
                 },
-                urls: filterExcludedSourceUrls(routeRules, prerenderExcludedPaths),
+                urls: filteredRouteRules,
               },
               {
                 context: {
@@ -1115,11 +1122,12 @@ export default defineNuxtModule<ModuleOptions>({
                   ],
                 },
                 urls: prerenderUrlsFinal,
+                ...(prerenderExcludedPaths.size ? { _excludedPaths: Array.from(prerenderExcludedPaths) } : {}),
               },
             ] as typeof appGlobalSources)
           .filter(s =>
             !(excludedAppSources as AppSourceContext[]).includes(s.context.name as AppSourceContext)
-            && (!!s.urls?.length || !!s.fetch))
+            && (!!s.urls?.length || !!s.fetch || !!s._excludedPaths?.length))
           .map((s) => {
             s.sourceType = 'app'
             return s

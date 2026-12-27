@@ -10,7 +10,7 @@ import type {
 import { resolveSitePath } from 'nuxt-site-config/urls'
 import { useRuntimeConfig } from 'nuxt/server'
 import { withHttps } from 'ufo'
-import { logger, resolveI18nSitemapLocaleKey } from '../../../utils-pure'
+import { filterPrerenderExcludedUrls, logger, resolveI18nSitemapLocaleKey } from '../../../utils-pure'
 import { defineSitemapCachedFunction } from '../../cache'
 import { sortInPlace } from '../urlset/sort'
 import { childSitemapSources, globalSitemapSources, resolveSitemapSources } from '../urlset/sources'
@@ -66,7 +66,9 @@ export async function buildResolvedSitemapUrls(
     event: resolvers.event,
   }
   await nitro?.hooks.callHook('sitemap:input', resolvedCtx)
-  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, resolvedCtx.urls, { autoI18n, isI18nMapped }, resolvers, useRuntimeConfig().app.baseURL)
+  const baseURL = useRuntimeConfig().app.baseURL || '/'
+  const prerenderExcludedPaths = sources.flatMap(s => s._excludedPaths || [])
+  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, resolvedCtx.urls, { autoI18n, isI18nMapped }, resolvers, baseURL)
 
   const localeSitemapKeys = isI18nMapped && autoI18n ? autoI18n.locales.map(l => l._sitemap) : []
   if (isMultiSitemap) {
@@ -97,7 +99,7 @@ export async function buildResolvedSitemapUrls(
   }
 
   const matchedLocaleSitemap = isI18nMapped ? resolveI18nSitemapLocaleKey(matchName, localeSitemapKeys) : null
-  const filteredUrls = enhancedUrls.filter((e) => {
+  const scopedUrls = enhancedUrls.filter((e) => {
     if (e._sitemap === false)
       return false
     if (isMultiSitemap && e._sitemap && matchName) {
@@ -112,6 +114,9 @@ export async function buildResolvedSitemapUrls(
     }
     return true
   })
+  const filteredUrls = prerenderExcludedPaths.length
+    ? filterPrerenderExcludedUrls(scopedUrls, prerenderExcludedPaths, baseURL)
+    : scopedUrls
 
   const urls = sortEntries ? sortInPlace(filteredUrls) : filteredUrls
   return { urls, failedSources }

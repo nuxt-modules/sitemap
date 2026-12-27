@@ -213,6 +213,10 @@ export interface SitemapSourceBase {
   fetch?: string | [string, FetchOptions]
   urls?: SitemapUrlInput[]
   sourceType?: 'app' | 'user'
+  /**
+   * @internal
+   */
+  _excludedPaths?: string[]
 }
 export interface SitemapSourceResolved extends Omit<SitemapSourceBase, 'urls'> {
   urls: SitemapUrlInput[]

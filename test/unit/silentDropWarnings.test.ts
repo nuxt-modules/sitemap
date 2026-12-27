@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { filterPrerenderExcludedUrls } from '../../src/runtime/utils-pure'
 import {
   filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
@@ -121,6 +122,22 @@ describe('silent route drop warnings', () => {
     it('returns original array when no paths are excluded', () => {
       const urls = ['/about', { loc: '/contact' }]
       expect(filterExcludedSourceUrls(urls, new Set())).toBe(urls)
+    })
+  })
+
+  describe('filterPrerenderExcludedUrls', () => {
+    it('filters expanded and fetched URLs against prerender-excluded paths with baseURL', () => {
+      const entries = [
+        { loc: 'https://example.com/base/about', _path: { pathname: '/base/about' } },
+        { loc: 'https://example.com/base/fr/a-propos', _path: { pathname: '/base/fr/a-propos' } },
+        { loc: 'https://example.com/base/posts/secret', _path: { pathname: '/base/posts/secret' } },
+        { loc: 'https://example.com/base/posts/public', _path: { pathname: '/base/posts/public' } },
+      ]
+      const filtered = filterPrerenderExcludedUrls(entries, ['/about', '/posts/secret'], '/base')
+      expect(filtered.map(e => e.loc)).toEqual([
+        'https://example.com/base/fr/a-propos',
+        'https://example.com/base/posts/public',
+      ])
     })
   })
 })

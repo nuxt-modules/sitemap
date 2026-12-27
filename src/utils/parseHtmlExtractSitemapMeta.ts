@@ -120,10 +120,11 @@ function hasIgnoredImageAncestor(element: ElementNode): boolean {
 }
 
 const HTTP_PROTOCOL_RE = /^https?:\/\//i
-const PLACEHOLDER_ORIGIN = 'https://canonical.invalid'
+const HAS_EXPLICIT_ORIGIN_RE = /^(?:[a-z][a-z\d+.-]*:)?\/\//i
+const PLACEHOLDER_HOST = 'canonical.invalid'
 const NON_HEAD_ANCESTORS = new Set(['body', 'template', 'noscript', 'svg', 'math', 'iframe'])
 
-function isInActiveHead(element: ElementNode): boolean {
+function hasNoForbiddenHeadAncestor(element: ElementNode): boolean {
   let current = element.parent
   while (current && current.type === ELEMENT_NODE) {
     const tag = String(current.name || '').toLowerCase()
@@ -132,6 +133,14 @@ function isInActiveHead(element: ElementNode): boolean {
     current = current.parent
   }
   return true
+}
+
+function isInActiveHead(element: ElementNode, hasDocumentHead: boolean): boolean {
+  const parent = element.parent
+  if (parent && parent.type === ELEMENT_NODE) {
+    return String(parent.name || '').toLowerCase() === 'head' && hasNoForbiddenHeadAncestor(parent as ElementNode)
+  }
+  return !hasDocumentHead
 }
 
 function isBlockingRobotsMeta(content: string): boolean {
@@ -143,6 +152,27 @@ function isBlockingRobotsMeta(content: string): boolean {
         return false
       return trimmed.split(/\s+/).some(token => token === 'noindex' || token === 'none')
     })
+}
+
+function resolveCanonicalWithScheme(expectedRaw: string, canonicalHref: string, baseHref: string | undefined, scheme: string): { expected: URL, canonical: URL } | null {
+  try {
+    const expected = new URL(withLeadingSlash(expectedRaw), `${scheme}//${PLACEHOLDER_HOST}`)
+    let canonicalBase = expected
+    if (baseHref) {
+      try {
+        const resolvedBase = new URL(baseHref, expected)
+        if (resolvedBase.protocol === 'http:' || resolvedBase.protocol === 'https:')
+          canonicalBase = resolvedBase
+      }
+      catch {
+        // Ignore invalid <base href>
+      }
+    }
+    return { expected, canonical: new URL(canonicalHref, canonicalBase) }
+  }
+  catch {
+    return null
+  }
 }
 
 function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined, options: ParseHtmlExtractSitemapMetaOptions): boolean {
@@ -157,25 +187,32 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
   const hasExpectedOrigin = HTTP_PROTOCOL_RE.test(expectedRaw)
   let expected: URL
   let canonical: URL
-  try {
-    expected = hasExpectedOrigin
-      ? new URL(expectedRaw)
-      : new URL(withLeadingSlash(expectedRaw), PLACEHOLDER_ORIGIN)
-    let canonicalBase = expected
-    if (baseHref) {
-      try {
-        const resolvedBase = new URL(baseHref, expected)
-        if (resolvedBase.protocol === 'http:' || resolvedBase.protocol === 'https:')
-          canonicalBase = resolvedBase
+  if (hasExpectedOrigin) {
+    try {
+      expected = new URL(expectedRaw)
+      let canonicalBase = expected
+      if (baseHref) {
+        try {
+          const resolvedBase = new URL(baseHref, expected)
+          if (resolvedBase.protocol === 'http:' || resolvedBase.protocol === 'https:')
+            canonicalBase = resolvedBase
+        }
+        catch {
+          // Ignore invalid <base href>
+        }
       }
-      catch {
-        // Ignore invalid <base href>
-      }
+      canonical = new URL(canonicalHref, canonicalBase)
     }
-    canonical = new URL(canonicalHref, canonicalBase)
+    catch {
+      return false
+    }
   }
-  catch {
-    return false
+  else {
+    const resolved = resolveCanonicalWithScheme(expectedRaw, canonicalHref, baseHref, 'https:')
+    if (!resolved)
+      return false
+    expected = resolved.expected
+    canonical = resolved.canonical
   }
 
   if (canonical.protocol !== 'http:' && canonical.protocol !== 'https:')
@@ -185,17 +222,37 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
     if (canonical.origin !== expected.origin)
       return true
   }
-  else if (options.allowedOrigins?.length && canonical.origin !== PLACEHOLDER_ORIGIN) {
-    const allowed = new Set(options.allowedOrigins.map((origin) => {
-      try {
-        return new URL(origin).origin
+  else if (options.allowedOrigins?.length) {
+    const canonicalHasExplicitOrigin = HAS_EXPLICIT_ORIGIN_RE.test(canonicalHref)
+      || (!!baseHref && HAS_EXPLICIT_ORIGIN_RE.test(baseHref))
+    if (canonicalHasExplicitOrigin) {
+      const allowed = new Set<string>()
+      const schemes = new Set<string>()
+      for (const origin of options.allowedOrigins) {
+        try {
+          const parsed = new URL(origin)
+          allowed.add(parsed.origin)
+          schemes.add(parsed.protocol)
+        }
+        catch {
+          allowed.add(origin.toLowerCase())
+        }
       }
-      catch {
-        return origin.toLowerCase()
+      const isProtocolRelative = canonicalHref.startsWith('//')
+        || (!HAS_EXPLICIT_ORIGIN_RE.test(canonicalHref) && !!baseHref && baseHref.startsWith('//'))
+      if (isProtocolRelative) {
+        const candidateSchemes = schemes.size ? Array.from(schemes) : ['https:']
+        const matchedOrigin = candidateSchemes.some((scheme) => {
+          const candidate = resolveCanonicalWithScheme(expectedRaw, canonicalHref, baseHref, scheme)
+          return candidate ? allowed.has(candidate.canonical.origin) : false
+        })
+        if (!matchedOrigin)
+          return true
       }
-    }))
-    if (!allowed.has(canonical.origin))
-      return true
+      else if (!allowed.has(canonical.origin)) {
+        return true
+      }
+    }
   }
 
   if (canonical.search !== expected.search)
@@ -239,9 +296,18 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
   const videoSources = new Map<ElementNode, string[]>()
   let articleModifiedTime: string | undefined
   const alternatives: ResolvedSitemapUrl['alternatives'] = []
+  let hasBaseHref = false
   let baseHref: string | undefined
   let canonicalHref: string | undefined
   let isBlocked = false
+  let hasDocumentHead = false
+  walkSync(doc, (node) => {
+    if (!hasDocumentHead && node.type === ELEMENT_NODE) {
+      const tag = String((node as ElementNode).name || '').toLowerCase()
+      if ((tag === 'head' || tag === 'html') && hasNoForbiddenHeadAncestor(node as ElementNode))
+        hasDocumentHead = true
+    }
+  })
 
   // First pass: find main element and collect document-level elements
   walkSync(doc, (node) => {
@@ -275,10 +341,9 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
         }
       }
 
-      if (!baseHref && element.name === 'base' && isInActiveHead(element)) {
-        const href = sanitizeString(attrs.href)
-        if (href)
-          baseHref = href
+      if (!hasBaseHref && element.name === 'base' && 'href' in attrs && isInActiveHead(element, hasDocumentHead)) {
+        hasBaseHref = true
+        baseHref = sanitizeString(attrs.href)
       }
 
       if (element.name === 'link') {
@@ -286,7 +351,7 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
         const href = sanitizeString(attrs.href)
 
         // Collect first canonical link from active document head for parity check
-        if (!canonicalHref && href && isInActiveHead(element) && rel.toLowerCase().split(/\s+/).includes('canonical')) {
+        if (!canonicalHref && href && isInActiveHead(element, hasDocumentHead) && rel.toLowerCase().split(/\s+/).includes('canonical')) {
           canonicalHref = href
         }
 

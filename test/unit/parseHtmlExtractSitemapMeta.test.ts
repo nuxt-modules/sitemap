@@ -724,6 +724,77 @@ describe('parseHtmlExtractSitemapMeta', () => {
       expect(matched).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
     })
 
+    it('rejects explicit canonical.invalid host against allowedOrigins', () => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://canonical.invalid/about">
+        </head>
+      `, {
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['https://english-brand.com', 'https://german-brand.de'],
+      })
+      expect(output).toBe(null)
+    })
+
+    it('accepts protocol-relative canonicals matching HTTP allowedOrigins', () => {
+      const kept = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="//example.com/about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['http://example.com'],
+      })
+      expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const wrongScheme = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://example.com/about">
+        </head>
+      `, {
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['http://example.com'],
+      })
+      expect(wrongScheme).toBe(null)
+    })
+
+    it('respects an empty first base href instead of falling through to a later base', () => {
+      const mismatched = parseHtmlExtractSitemapMeta(`
+        <head>
+          <base href="">
+          <base href="/">
+          <link rel="canonical" href="docs/about">
+        </head>
+      `, {
+        route: '/docs/about',
+        canonicalUrl: 'https://example.com/docs/about',
+      })
+      expect(mismatched).toBe(null)
+    })
+
+    it('ignores canonical links outside head when body tag is omitted', () => {
+      const omittedBody = parseHtmlExtractSitemapMeta(`
+        <html>
+          <head>
+            <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+          </head>
+          <main>
+            <link rel="canonical" href="https://example.com/other">
+          </main>
+        </html>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(omittedBody).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
     it('ignores canonical and base links inside body or inert template elements', () => {
       const bodyCanonical = parseHtmlExtractSitemapMeta(`
         <html>
