@@ -173,13 +173,6 @@ export async function readSourcesFromFilesystem(filename) {
       // extract alternatives from the html
       if (!route.fileName?.endsWith('.html') || !html || ['/200.html', '/404.html'].includes(route.route))
         return
-      // ignore redirects: mark explicitly excluded so the module's missing-`_sitemap`
-      // fallback (`r._sitemap || { loc }`) doesn't resurface redirect routes (#624)
-      if (NuxtRedirectHtmlRegex.test(html)) {
-        route._sitemap = { loc: route.route, _sitemap: false }
-        return
-      }
-
       const siteConfig = useSiteConfig(nuxt)
       const { canonicalUrl, allowedOrigins } = resolvePrerenderCanonicalTarget(route, {
         siteUrl: siteConfig.url,
@@ -188,6 +181,13 @@ export async function readSourcesFromFilesystem(filename) {
         autoI18n: options.autoI18n,
         localeCodes,
       })
+      const excludedLoc = HTTP_PROTOCOL_RE.test(canonicalUrl) ? canonicalUrl : route.route
+      // ignore redirects: mark explicitly excluded so the module's missing-`_sitemap`
+      // fallback (`r._sitemap || { loc }`) doesn't resurface redirect routes (#624)
+      if (NuxtRedirectHtmlRegex.test(html)) {
+        route._sitemap = { loc: excludedLoc, _sitemap: false }
+        return
+      }
 
       const extractedMeta = parseHtmlExtractSitemapMeta(html, {
         images: options.discoverImages,
@@ -211,7 +211,7 @@ export async function readSourcesFromFilesystem(filename) {
       // skip if route is blocked from indexing
       if (extractedMeta === null) {
         route._sitemap = {
-          loc: route.route,
+          loc: excludedLoc,
           _sitemap: false,
         }
         return

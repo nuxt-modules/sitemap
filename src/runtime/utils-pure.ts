@@ -206,28 +206,69 @@ export function robotsBlocksIndexing(robots: unknown): boolean {
   return robots.split(',').some(directive => ROBOTS_BLOCKING_DIRECTIVES.has(directive.trim().toLowerCase()))
 }
 
-function normalizeExcludedPath(raw: string, baseURL?: string): string {
-  let pathname = parseURL(raw).pathname || '/'
+export interface NormalizedExcludedTarget {
+  origin?: string
+  pathWithSearch: string
+}
+
+export function normalizeExcludedTarget(raw: string, baseURL?: string): NormalizedExcludedTarget {
+  const parsed = parseURL(raw)
+  let origin: string | undefined
+  if (parsed.protocol && parsed.host) {
+    try {
+      origin = new URL(raw).origin
+    }
+    catch {
+      origin = `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}`
+    }
+  }
+  let pathname = parsed.pathname || '/'
   if (baseURL && baseURL !== '/')
     pathname = withoutBase(pathname, baseURL)
-  return withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+  const normalizedPath = withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+  const search = parsed.search && parsed.search !== '?' ? parsed.search : ''
+  return { origin, pathWithSearch: `${normalizedPath}${search}` }
+}
+
+export function matchesExcludedTarget(entry: NormalizedExcludedTarget, excluded: NormalizedExcludedTarget): boolean {
+  if (entry.pathWithSearch !== excluded.pathWithSearch)
+    return false
+  if (excluded.origin && entry.origin)
+    return entry.origin === excluded.origin
+  return true
 }
 
 /**
  * Filter resolved sitemap entries against routes excluded during prerendering
  * (redirects, robots/googlebot noindex, or non-canonical pages).
+ * Preserves query-string variants (e.g. `/catalog?page=1`) and distinct origins.
  */
-export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string } | null }>(
+export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null }>(
   entries: T[],
   excludedPaths: Iterable<string>,
   baseURL?: string,
 ): T[] {
-  const excluded = new Set<string>()
+  const excludedByPathWithSearch = new Map<string, NormalizedExcludedTarget[]>()
   for (const path of excludedPaths) {
-    if (path)
-      excluded.add(normalizeExcludedPath(path, baseURL))
+    if (!path)
+      continue
+    const target = normalizeExcludedTarget(path, baseURL)
+    const bucket = excludedByPathWithSearch.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      excludedByPathWithSearch.set(target.pathWithSearch, [target])
   }
-  if (!excluded.size)
+  if (!excludedByPathWithSearch.size)
     return entries
-  return entries.filter(entry => !excluded.has(normalizeExcludedPath(entry._path?.pathname || entry.loc, baseURL)))
+  return entries.filter((entry) => {
+    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
+    if (!raw)
+      return true
+    const candidate = normalizeExcludedTarget(raw, baseURL)
+    const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
+    if (!matching)
+      return true
+    return !matching.some(target => matchesExcludedTarget(candidate, target))
+  })
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { filterPrerenderExcludedUrls } from '../../src/runtime/utils-pure'
 import {
+  attachPrerenderExclusions,
   filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
   formatI18nPagesDropWarning,
@@ -48,6 +49,8 @@ describe('silent route drop warnings', () => {
         [{ loc: '/' }, { loc: '/about' }, { loc: '/de/ueber' }, { loc: '/it/informazioni' }, { loc: '/privacy' }],
         [{ loc: '/en', _i18nTransform: true }, { loc: '/en/about', _i18nTransform: true }],
         {
+          multiDomainLocales: true,
+          strategy: 'prefix_except_default',
           pages: {
             index: { en: '/', de: '/', it: '/' },
             about: { en: '/about', de: '/ueber', it: '/informazioni' },
@@ -55,6 +58,20 @@ describe('silent route drop warnings', () => {
         },
       )
       expect(dropped).toEqual(['/privacy'])
+    })
+
+    it('does not mark ungenerated prefixed paths as covered under no_prefix strategy', () => {
+      const dropped = findDroppedI18nPageRoutes(
+        [{ loc: '/about' }, { loc: '/en/about' }],
+        [{ loc: '/about' }],
+        {
+          strategy: 'no_prefix',
+          pages: {
+            about: { en: '/about' },
+          },
+        },
+      )
+      expect(dropped).toEqual(['/en/about'])
     })
 
     it('returns uncovered static page routes without duplicates', () => {
@@ -110,13 +127,32 @@ describe('silent route drop warnings', () => {
   })
 
   describe('filterExcludedSourceUrls', () => {
-    it('drops string and object entries matching prerender-excluded paths', () => {
-      const excluded = new Set(['/about', '/fr/a-propos'])
+    it('drops string and object entries matching prerender-excluded URLs while keeping query variants, different origins, and i18n transform seeds', () => {
+      const excluded = new Set(['https://example.com/about', '/fr/a-propos', '/en/about'])
+      const seed = { loc: '/en/about', _i18nTransform: true }
       const filtered = filterExcludedSourceUrls(
-        ['/about', '/about/', '/pricing', { loc: '/fr/a-propos' }, { loc: 'https://example.com/about' }, { loc: '/contact' }],
+        [
+          '/about',
+          '/about/',
+          '/about?page=1',
+          '/pricing',
+          { loc: '/fr/a-propos' },
+          { loc: 'https://example.com/about' },
+          { loc: 'https://other.example/about' },
+          { loc: 'https://example.com/about?page=1' },
+          seed,
+          { loc: '/contact' },
+        ],
         excluded,
       )
-      expect(filtered).toEqual(['/pricing', { loc: '/contact' }])
+      expect(filtered).toEqual([
+        '/about?page=1',
+        '/pricing',
+        { loc: 'https://other.example/about' },
+        { loc: 'https://example.com/about?page=1' },
+        seed,
+        { loc: '/contact' },
+      ])
     })
 
     it('returns original array when no paths are excluded', () => {
@@ -125,16 +161,37 @@ describe('silent route drop warnings', () => {
     })
   })
 
+  describe('attachPrerenderExclusions', () => {
+    it('carries prerender exclusions onto remaining app sources even when nuxt:prerender is excluded', () => {
+      const sources = [
+        { context: { name: '@nuxt/content@v3:urls' }, fetch: '/__sitemap__/nuxt-content-urls.json', sourceType: 'app' as const },
+      ]
+      const result = attachPrerenderExclusions(sources, new Set(['https://example.com/secret']))
+      expect(result[0]?._excludedPaths).toEqual(['https://example.com/secret'])
+    })
+
+    it('does not modify sources when excluded set is empty', () => {
+      const sources = [
+        { context: { name: 'nuxt:pages' }, urls: ['/'], sourceType: 'app' as const },
+      ]
+      expect(attachPrerenderExclusions(sources, new Set())).toBe(sources)
+    })
+  })
+
   describe('filterPrerenderExcludedUrls', () => {
-    it('filters expanded and fetched URLs against prerender-excluded paths with baseURL', () => {
+    it('filters expanded and fetched URLs against prerender-excluded targets while preserving query variants and other origins', () => {
       const entries = [
         { loc: 'https://example.com/base/about', _path: { pathname: '/base/about' } },
+        { loc: 'https://example.com/base/about?page=1', _path: { pathname: '/base/about' } },
+        { loc: 'https://other.example/base/about', _path: { pathname: '/base/about' } },
         { loc: 'https://example.com/base/fr/a-propos', _path: { pathname: '/base/fr/a-propos' } },
         { loc: 'https://example.com/base/posts/secret', _path: { pathname: '/base/posts/secret' } },
         { loc: 'https://example.com/base/posts/public', _path: { pathname: '/base/posts/public' } },
       ]
-      const filtered = filterPrerenderExcludedUrls(entries, ['/about', '/posts/secret'], '/base')
+      const filtered = filterPrerenderExcludedUrls(entries, ['https://example.com/about', '/posts/secret'], '/base')
       expect(filtered.map(e => e.loc)).toEqual([
+        'https://example.com/base/about?page=1',
+        'https://other.example/base/about',
         'https://example.com/base/fr/a-propos',
         'https://example.com/base/posts/public',
       ])

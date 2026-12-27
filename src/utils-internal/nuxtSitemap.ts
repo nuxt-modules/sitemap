@@ -1,14 +1,14 @@
 import type { Nuxt } from '@nuxt/schema'
 import type { ConsolaInstance } from 'consola'
 import type { NuxtPage } from 'nuxt/schema'
-import type { AppSourceContext, AutoI18nConfig, FilterInput, ModuleOptions, SitemapDefinition, SitemapUrl, SitemapUrlInput } from '../runtime/types'
+import type { AppSourceContext, AutoI18nConfig, FilterInput, ModuleOptions, SitemapDefinition, SitemapSourceBase, SitemapSourceResolved, SitemapUrl, SitemapUrlInput } from '../runtime/types'
 import { statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { importModule, resolveModule, useNuxt } from '@nuxt/kit'
 import { defu } from 'defu'
 import { joinURL, parseURL, withBase, withHttps, withLeadingSlash, withoutTrailingSlash } from 'ufo'
-import { createPathFilter, robotsBlocksIndexing } from '../runtime/utils-pure.ts'
+import { createPathFilter, matchesExcludedTarget, normalizeExcludedTarget, robotsBlocksIndexing } from '../runtime/utils-pure.ts'
 import { expandCompactLocaleRoute } from './i18n.ts'
 
 export async function resolveUrls(urls: Required<SitemapDefinition>['urls'], ctx: { logger: Pick<ConsolaInstance, 'error'>, path: string }): Promise<SitemapUrlInput[]> {
@@ -354,19 +354,55 @@ function normalizeRoutePath(raw: string): string {
 /**
  * Filter static app source URLs against routes excluded during prerendering
  * (redirects, robots/googlebot noindex, or non-canonical pages).
+ * Preserves `_i18nTransform` seeds until locale expansion and matches on
+ * normalized URL identity (including query string and origin when known).
  */
-export function filterExcludedSourceUrls<T extends SitemapUrlInput>(urls: T[], excludedPaths: ReadonlySet<string>): T[] {
+export function filterExcludedSourceUrls<T extends SitemapUrlInput>(
+  urls: T[],
+  excludedPaths: ReadonlySet<string>,
+  baseURL?: string,
+): T[] {
   if (!excludedPaths.size || !urls.length)
     return urls
-  const normalizedExcluded = new Set<string>()
-  for (const path of excludedPaths)
-    normalizedExcluded.add(normalizeRoutePath(path))
+  const excludedByPathWithSearch = new Map<string, ReturnType<typeof normalizeExcludedTarget>[]>()
+  for (const path of excludedPaths) {
+    if (!path)
+      continue
+    const target = normalizeExcludedTarget(path, baseURL)
+    const bucket = excludedByPathWithSearch.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      excludedByPathWithSearch.set(target.pathWithSearch, [target])
+  }
+  if (!excludedByPathWithSearch.size)
+    return urls
   return urls.filter((entry) => {
+    if (typeof entry === 'object' && entry._i18nTransform)
+      return true
     const loc = typeof entry === 'string' ? entry : entry.loc
     if (!loc)
       return true
-    return !normalizedExcluded.has(normalizeRoutePath(loc))
+    const candidate = normalizeExcludedTarget(loc, baseURL)
+    const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
+    if (!matching)
+      return true
+    return !matching.some(target => matchesExcludedTarget(candidate, target))
   })
+}
+
+/**
+ * Attach prerender exclusions to the remaining app sources so they apply even
+ * when `nuxt:prerender` itself is excluded via `excludeAppSources`.
+ */
+export function attachPrerenderExclusions<T extends SitemapSourceBase | SitemapSourceResolved>(
+  appSources: T[],
+  excludedPaths: ReadonlySet<string>,
+): T[] {
+  if (!excludedPaths.size || !appSources.length)
+    return appSources
+  const excluded = Array.from(excludedPaths)
+  return appSources.map((source, index) => index === 0 ? { ...source, _excludedPaths: excluded } : source)
 }
 
 /**
@@ -377,6 +413,8 @@ export function findDroppedI18nPageRoutes(
   i18nPageUrls: SitemapUrlInput[],
   options?: {
     pages?: Record<string, Record<string, string | false>>
+    strategy?: 'no_prefix' | 'prefix_except_default' | 'prefix' | 'prefix_and_default'
+    multiDomainLocales?: boolean
   },
 ): string[] {
   const covered = new Set<string>()
@@ -396,12 +434,15 @@ export function findDroppedI18nPageRoutes(
         addPath(alt.href)
     }
   }
-  if (options?.pages) {
+  // Only multiDomainLocales with a prefixing strategy emits single-locale transform seeds
+  // instead of concrete per-locale URLs, so expand raw mappings only in that mode.
+  if (options?.pages && options.multiDomainLocales && options.strategy !== 'no_prefix') {
     for (const pageLocales of Object.values(options.pages)) {
       for (const [localeCode, customPath] of Object.entries(pageLocales)) {
         if (typeof customPath !== 'string' || customPath.includes('['))
           continue
-        addPath(customPath)
+        if (options.strategy !== 'prefix')
+          addPath(customPath)
         addPath(joinURL('/', localeCode, customPath))
       }
     }

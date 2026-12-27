@@ -777,6 +777,48 @@ describe('parseHtmlExtractSitemapMeta', () => {
       expect(mismatched).toBe(null)
     })
 
+    it('rejects backslash authority bypass against allowedOrigins', () => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="/\\external.example/about">
+        </head>
+      `, {
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['https://english-brand.com', 'https://german-brand.de'],
+      })
+      expect(output).toBe(null)
+    })
+
+    it('resolves relative canonical against raw route before trailingSlash normalization', () => {
+      const kept = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="about/">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/docs/about',
+        canonicalUrl: 'https://example.com/docs/about/',
+        trailingSlash: true,
+      })
+      expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it('ignores top-level canonical links after implicit body content starts', () => {
+      const kept = parseHtmlExtractSitemapMeta(`
+        <title>About</title>
+        <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        <main>About</main>
+        <link rel="canonical" href="/other">
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
     it('ignores canonical links outside head when body tag is omitted', () => {
       const omittedBody = parseHtmlExtractSitemapMeta(`
         <html>

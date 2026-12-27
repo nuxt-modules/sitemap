@@ -52,6 +52,7 @@ import {
 } from './utils-internal/i18n.ts'
 import { createNitroPromise, getNuxtModuleOptions, isNuxtGenerate, resolveContentProvider, resolveNitroPreset, setupContentRuntime } from './utils-internal/kit.ts'
 import {
+  attachPrerenderExclusions,
   convertNuxtPagesToSitemapEntries,
   filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
@@ -1035,9 +1036,9 @@ export default defineNuxtModule<ModuleOptions>({
         prerenderedRoutes
           .filter(isValidPrerenderRoute)
           .filter(r => typeof r._sitemap === 'object' && r._sitemap !== null && r._sitemap._sitemap === false)
-          .map(r => r.route),
+          .map(r => (typeof r._sitemap === 'object' && r._sitemap !== null && typeof r._sitemap.loc === 'string' ? r._sitemap.loc : r.route)),
       )
-      const filteredRouteRules = filterExcludedSourceUrls(routeRules, prerenderExcludedPaths)
+      const filteredRouteRules = filterExcludedSourceUrls(routeRules, prerenderExcludedPaths, nuxt.options.app.baseURL)
       const dedupedPageSource = pageSource.filter((p) => {
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
@@ -1056,7 +1057,11 @@ export default defineNuxtModule<ModuleOptions>({
           coveredUrls,
           i18nPagesSourceExcluded
             ? undefined
-            : { pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined },
+            : {
+                pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined,
+                strategy: nuxtI18nConfig.strategy as 'no_prefix' | 'prefix_except_default' | 'prefix' | 'prefix_and_default' | undefined,
+                multiDomainLocales: nuxtI18nConfig.multiDomainLocales,
+              },
         )
         if (droppedRoutes.length > 0) {
           warnedI18nPagesDrop = true
@@ -1076,22 +1081,12 @@ export default defineNuxtModule<ModuleOptions>({
         }
         resolvedConfigUrls = true
       }
-      const globalSources: SitemapSourceInput[] = [
-        ...userGlobalSources.map((s) => {
-          if (typeof s === 'string' || Array.isArray(s)) {
-            return {
-              sourceType: 'user',
-              fetch: s,
-            } as SitemapSourceBase
-          }
-          s.sourceType = 'user'
-          return s
-        }),
-        ...(excludedAppSources === true
-          ? []
-          : [
+      const keptAppSources = excludedAppSources === true
+        ? []
+        : attachPrerenderExclusions(
+            ([
               ...appGlobalSources.map(source => source.urls?.length && prerenderExcludedPaths.size
-                ? { ...source, urls: filterExcludedSourceUrls(source.urls, prerenderExcludedPaths) }
+                ? { ...source, urls: filterExcludedSourceUrls(source.urls, prerenderExcludedPaths, nuxt.options.app.baseURL) }
                 : source),
               {
                 context: {
@@ -1122,16 +1117,29 @@ export default defineNuxtModule<ModuleOptions>({
                   ],
                 },
                 urls: prerenderUrlsFinal,
-                ...(prerenderExcludedPaths.size ? { _excludedPaths: Array.from(prerenderExcludedPaths) } : {}),
               },
             ] as typeof appGlobalSources)
-          .filter(s =>
-            !(excludedAppSources as AppSourceContext[]).includes(s.context.name as AppSourceContext)
-            && (!!s.urls?.length || !!s.fetch || !!s._excludedPaths?.length))
-          .map((s) => {
-            s.sourceType = 'app'
-            return s
-          }),
+              .filter(s =>
+                !(excludedAppSources as AppSourceContext[]).includes(s.context.name as AppSourceContext)
+                && (!!s.urls?.length || !!s.fetch))
+              .map((s) => {
+                s.sourceType = 'app'
+                return s
+              }),
+            prerenderExcludedPaths,
+          )
+      const globalSources: SitemapSourceInput[] = [
+        ...userGlobalSources.map((s) => {
+          if (typeof s === 'string' || Array.isArray(s)) {
+            return {
+              sourceType: 'user',
+              fetch: s,
+            } as SitemapSourceBase
+          }
+          s.sourceType = 'user'
+          return s
+        }),
+        ...keptAppSources,
       ]
       return globalSources
     }
