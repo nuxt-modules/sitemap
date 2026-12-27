@@ -805,6 +805,66 @@ describe('parseHtmlExtractSitemapMeta', () => {
       expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
     })
 
+    it('accepts protocol-relative canonical with explicit default port matching allowedOrigins', () => {
+      const httpsDefaultPort = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="//example.com:443/about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['https://example.com'],
+      })
+      expect(httpsDefaultPort).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const httpDefaultPort = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="//example.com:80/about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: '/about',
+        allowedOrigins: ['http://example.com'],
+      })
+      expect(httpDefaultPort).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it('ignores nested head elements inside body wrappers or a second head element', () => {
+      const nestedHead = parseHtmlExtractSitemapMeta(`
+        <div>
+          <head>
+            <link rel="canonical" href="https://example.com/other">
+          </head>
+        </div>
+        <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(nestedHead).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const secondHead = parseHtmlExtractSitemapMeta(`
+        <html>
+          <head>
+            <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+          </head>
+          <head>
+            <link rel="canonical" href="https://example.com/other">
+          </head>
+        </html>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: 'https://example.com/about',
+      })
+      expect(secondHead).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
     it('ignores top-level canonical links after implicit body content starts', () => {
       const kept = parseHtmlExtractSitemapMeta(`
         <title>About</title>

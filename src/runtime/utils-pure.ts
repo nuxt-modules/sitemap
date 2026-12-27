@@ -241,9 +241,10 @@ export function matchesExcludedTarget(entry: NormalizedExcludedTarget, excluded:
 /**
  * Filter resolved sitemap entries against routes excluded during prerendering
  * (redirects, robots/googlebot noindex, or non-canonical pages).
- * Preserves query-string variants (e.g. `/catalog?page=1`) and distinct origins.
+ * Preserves query-string variants (e.g. `/catalog?page=1`) and distinct origins,
+ * and prunes excluded URLs from sibling `alternatives` (hreflang links).
  */
-export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null }>(
+export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null, alternatives?: AlternativeEntry[] }>(
   entries: T[],
   excludedPaths: Iterable<string>,
   baseURL?: string,
@@ -261,14 +262,26 @@ export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { p
   }
   if (!excludedByPathWithSearch.size)
     return entries
-  return entries.filter((entry) => {
-    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
-    if (!raw)
-      return true
+
+  const isExcluded = (raw: string): boolean => {
     const candidate = normalizeExcludedTarget(raw, baseURL)
     const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
-    if (!matching)
-      return true
-    return !matching.some(target => matchesExcludedTarget(candidate, target))
-  })
+    return !!matching && matching.some(target => matchesExcludedTarget(candidate, target))
+  }
+
+  const result: T[] = []
+  for (const entry of entries) {
+    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
+    if (raw && isExcluded(raw))
+      continue
+    if (entry.alternatives?.length) {
+      const prunedAlternatives = entry.alternatives.filter(alt => !alt.href || !isExcluded(String(alt.href)))
+      if (prunedAlternatives.length !== entry.alternatives.length) {
+        result.push({ ...entry, alternatives: prunedAlternatives })
+        continue
+      }
+    }
+    result.push(entry)
+  }
+  return result
 }

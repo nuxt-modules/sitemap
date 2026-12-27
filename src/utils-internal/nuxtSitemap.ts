@@ -1,7 +1,7 @@
 import type { Nuxt } from '@nuxt/schema'
 import type { ConsolaInstance } from 'consola'
 import type { NuxtPage } from 'nuxt/schema'
-import type { AppSourceContext, AutoI18nConfig, FilterInput, ModuleOptions, SitemapDefinition, SitemapSourceBase, SitemapSourceResolved, SitemapUrl, SitemapUrlInput } from '../runtime/types'
+import type { AppSourceContext, AutoI18nConfig, FilterInput, ModuleOptions, SitemapDefinition, SitemapUrl, SitemapUrlInput } from '../runtime/types'
 import { statSync } from 'node:fs'
 import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -392,17 +392,31 @@ export function filterExcludedSourceUrls<T extends SitemapUrlInput>(
 }
 
 /**
- * Attach prerender exclusions to the remaining app sources so they apply even
- * when `nuxt:prerender` itself is excluded via `excludeAppSources`.
+ * Collect normalized exclusion targets from prerendered routes marked `_sitemap: false`,
+ * keeping both the actual prerendered URL and any custom `_sitemap.loc`.
  */
-export function attachPrerenderExclusions<T extends SitemapSourceBase | SitemapSourceResolved>(
-  appSources: T[],
-  excludedPaths: ReadonlySet<string>,
-): T[] {
-  if (!excludedPaths.size || !appSources.length)
-    return appSources
-  const excluded = Array.from(excludedPaths)
-  return appSources.map((source, index) => index === 0 ? { ...source, _excludedPaths: excluded } : source)
+export function collectPrerenderExcludedPaths(
+  routes: Array<{ route: string, _sitemap?: unknown }>,
+): Set<string> {
+  const excluded = new Set<string>()
+  for (const r of routes) {
+    if (typeof r._sitemap !== 'object' || r._sitemap === null)
+      continue
+    const meta = r._sitemap as { _sitemap?: unknown, loc?: unknown, _excludedLocs?: unknown }
+    if (meta._sitemap !== false)
+      continue
+    if (typeof meta.loc === 'string' && meta.loc)
+      excluded.add(meta.loc)
+    else if (r.route)
+      excluded.add(r.route)
+    if (Array.isArray(meta._excludedLocs)) {
+      for (const extra of meta._excludedLocs) {
+        if (typeof extra === 'string' && extra)
+          excluded.add(extra)
+      }
+    }
+  }
+  return excluded
 }
 
 /**
@@ -415,6 +429,7 @@ export function findDroppedI18nPageRoutes(
     pages?: Record<string, Record<string, string | false>>
     strategy?: 'no_prefix' | 'prefix_except_default' | 'prefix' | 'prefix_and_default'
     multiDomainLocales?: boolean
+    locales?: Array<{ code: string, domains?: string[], defaultForDomains?: string[] }>
   },
 ): string[] {
   const covered = new Set<string>()
@@ -437,13 +452,26 @@ export function findDroppedI18nPageRoutes(
   // Only multiDomainLocales with a prefixing strategy emits single-locale transform seeds
   // instead of concrete per-locale URLs, so expand raw mappings only in that mode.
   if (options?.pages && options.multiDomainLocales && options.strategy !== 'no_prefix') {
+    const localeByCode = options.locales ? new Map(options.locales.map(l => [l.code, l])) : undefined
+    const hasExplicitDefaults = !!options.locales?.some(l => l.defaultForDomains !== undefined)
     for (const pageLocales of Object.values(options.pages)) {
       for (const [localeCode, customPath] of Object.entries(pageLocales)) {
         if (typeof customPath !== 'string' || customPath.includes('['))
           continue
-        if (options.strategy !== 'prefix')
+        const locale = localeByCode?.get(localeCode)
+        if (localeByCode && !locale)
+          continue
+        const canBeDefault = options.strategy !== 'prefix'
+          && (!hasExplicitDefaults || !!locale?.defaultForDomains?.length)
+        if (canBeDefault)
           addPath(customPath)
-        addPath(joinURL('/', localeCode, customPath))
+        const allDomains = locale?.domains || []
+        const defaultDomains = locale?.defaultForDomains || []
+        const onlyDefaultEverywhere = options.strategy === 'prefix_except_default'
+          && allDomains.length > 0
+          && allDomains.every(d => defaultDomains.includes(d))
+        if (!onlyDefaultEverywhere)
+          addPath(joinURL('/', localeCode, customPath))
       }
     }
   }

@@ -13,7 +13,7 @@ import { withHttps } from 'ufo'
 import { filterPrerenderExcludedUrls, logger, resolveI18nSitemapLocaleKey } from '../../../utils-pure'
 import { defineSitemapCachedFunction } from '../../cache'
 import { sortInPlace } from '../urlset/sort'
-import { childSitemapSources, globalSitemapSources, resolveSitemapSources } from '../urlset/sources'
+import { childSitemapSources, globalSitemapSources, prerenderExcludedPaths, resolveSitemapSources } from '../urlset/sources'
 import { parseChunkInfo, sliceUrlsForChunk } from '../utils/chunk'
 import { resolveSitemapEntries } from './entries'
 
@@ -67,7 +67,7 @@ export async function buildResolvedSitemapUrls(
   }
   await nitro?.hooks.callHook('sitemap:input', resolvedCtx)
   const baseURL = useRuntimeConfig().app.baseURL || '/'
-  const prerenderExcludedPaths = sources.flatMap(s => s._excludedPaths || [])
+  const excludedPaths = await prerenderExcludedPaths()
   const enhancedUrls = resolveSitemapEntries(effectiveSitemap, resolvedCtx.urls, { autoI18n, isI18nMapped }, resolvers, baseURL)
 
   const localeSitemapKeys = isI18nMapped && autoI18n ? autoI18n.locales.map(l => l._sitemap) : []
@@ -114,8 +114,8 @@ export async function buildResolvedSitemapUrls(
     }
     return true
   })
-  const filteredUrls = prerenderExcludedPaths.length
-    ? filterPrerenderExcludedUrls(scopedUrls, prerenderExcludedPaths, baseURL)
+  const filteredUrls = excludedPaths.length
+    ? filterPrerenderExcludedUrls(scopedUrls, excludedPaths, baseURL)
     : scopedUrls
 
   const urls = sortEntries ? sortInPlace(filteredUrls) : filteredUrls

@@ -110,8 +110,8 @@ export function resolvePrerenderCanonicalTarget(
   }
 }
 
-export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
-  const { runtimeConfig: options, logger, generateGlobalSources, generateChildSources, prerenderSitemap } = _options
+export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, generatePrerenderExclusions: () => Promise<string[]>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
+  const { runtimeConfig: options, logger, generateGlobalSources, generateChildSources, generatePrerenderExclusions, prerenderSitemap } = _options
   nuxt.options.nitro.prerender = nuxt.options.nitro.prerender || {}
   nuxt.options.nitro.prerender.routes = nuxt.options.nitro.prerender.routes || []
   const shouldExtractPrerenderMeta = !!(nuxt.options.nitro.prerender.routes.length && nuxt.options.nitro.prerender.crawlLinks)
@@ -167,6 +167,7 @@ export async function readSourcesFromFilesystem(filename) {
     await Promise.all([
       rm(join(runtimeAssetsPath, 'global-sources.json'), { force: true }),
       rm(join(runtimeAssetsPath, 'child-sources.json'), { force: true }),
+      rm(join(runtimeAssetsPath, 'prerender-exclusions.json'), { force: true }),
     ])
     nitro.hooks.hook('prerender:generate', async (route) => {
       const html = route.contents
@@ -174,18 +175,28 @@ export async function readSourcesFromFilesystem(filename) {
       if (!route.fileName?.endsWith('.html') || !html || ['/200.html', '/404.html'].includes(route.route))
         return
       const siteConfig = useSiteConfig(nuxt)
-      const { canonicalUrl, allowedOrigins } = resolvePrerenderCanonicalTarget(route, {
+      const canonicalContext = {
         siteUrl: siteConfig.url,
         trailingSlash: siteConfig.trailingSlash,
         baseURL: nuxt.options.app.baseURL,
         autoI18n: options.autoI18n,
         localeCodes,
-      })
-      const excludedLoc = HTTP_PROTOCOL_RE.test(canonicalUrl) ? canonicalUrl : route.route
+      }
+      const { canonicalUrl, allowedOrigins } = resolvePrerenderCanonicalTarget(route, canonicalContext)
+      const routeTarget = resolvePrerenderCanonicalTarget({ route: route.route }, canonicalContext)
+      const actualRouteLoc = HTTP_PROTOCOL_RE.test(routeTarget.canonicalUrl) ? routeTarget.canonicalUrl : route.route
+      const customLoc = typeof route._sitemap === 'object' && route._sitemap !== null && typeof route._sitemap.loc === 'string'
+        ? route._sitemap.loc
+        : undefined
+      const excludedEntry = {
+        loc: actualRouteLoc,
+        _sitemap: false as const,
+        ...(customLoc && customLoc !== actualRouteLoc ? { _excludedLocs: [customLoc] } : {}),
+      }
       // ignore redirects: mark explicitly excluded so the module's missing-`_sitemap`
       // fallback (`r._sitemap || { loc }`) doesn't resurface redirect routes (#624)
       if (NuxtRedirectHtmlRegex.test(html)) {
-        route._sitemap = { loc: excludedLoc, _sitemap: false }
+        route._sitemap = excludedEntry
         return
       }
 
@@ -210,10 +221,7 @@ export async function readSourcesFromFilesystem(filename) {
 
       // skip if route is blocked from indexing
       if (extractedMeta === null) {
-        route._sitemap = {
-          loc: excludedLoc,
-          _sitemap: false,
-        }
+        route._sitemap = excludedEntry
         return
       }
 
@@ -244,11 +252,13 @@ export async function readSourcesFromFilesystem(filename) {
         return
       const globalSources = await generateGlobalSources()
       const childSources = await generateChildSources()
+      const prerenderExclusions = await generatePrerenderExclusions()
 
       // Write to filesystem for prerender consumption
       await mkdir(runtimeAssetsPath, { recursive: true })
       await writeFile(join(runtimeAssetsPath, 'global-sources.json'), JSON.stringify(globalSources))
       await writeFile(join(runtimeAssetsPath, 'child-sources.json'), JSON.stringify(childSources))
+      await writeFile(join(runtimeAssetsPath, 'prerender-exclusions.json'), JSON.stringify(prerenderExclusions))
 
       const sitemapEntry = options.isMultiSitemap
         ? '/sitemap_index.xml' // this route adds prerender hints for child sitemaps

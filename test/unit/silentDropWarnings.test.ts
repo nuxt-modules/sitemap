@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { filterPrerenderExcludedUrls } from '../../src/runtime/utils-pure'
 import {
-  attachPrerenderExclusions,
+  collectPrerenderExcludedPaths,
   filterExcludedSourceUrls,
   findDroppedI18nPageRoutes,
   formatI18nPagesDropWarning,
@@ -72,6 +72,25 @@ describe('silent route drop warnings', () => {
         },
       )
       expect(dropped).toEqual(['/en/about'])
+    })
+
+    it('does not mark unprefixed path covered in multiDomainLocales when locale is never default for any domain', () => {
+      const dropped = findDroppedI18nPageRoutes(
+        [{ loc: '/ueber' }, { loc: '/de/ueber' }],
+        [{ loc: '/en/about', _i18nTransform: true }],
+        {
+          multiDomainLocales: true,
+          strategy: 'prefix_except_default',
+          locales: [
+            { code: 'en', domains: ['english-brand.com'], defaultForDomains: ['english-brand.com'] },
+            { code: 'de', domains: ['english-brand.com'], defaultForDomains: [] },
+          ],
+          pages: {
+            about: { en: '/about', de: '/ueber' },
+          },
+        },
+      )
+      expect(dropped).toEqual(['/ueber'])
     })
 
     it('returns uncovered static page routes without duplicates', () => {
@@ -161,30 +180,43 @@ describe('silent route drop warnings', () => {
     })
   })
 
-  describe('attachPrerenderExclusions', () => {
-    it('carries prerender exclusions onto remaining app sources even when nuxt:prerender is excluded', () => {
-      const sources = [
-        { context: { name: '@nuxt/content@v3:urls' }, fetch: '/__sitemap__/nuxt-content-urls.json', sourceType: 'app' as const },
-      ]
-      const result = attachPrerenderExclusions(sources, new Set(['https://example.com/secret']))
-      expect(result[0]?._excludedPaths).toEqual(['https://example.com/secret'])
-    })
-
-    it('does not modify sources when excluded set is empty', () => {
-      const sources = [
-        { context: { name: 'nuxt:pages' }, urls: ['/'], sourceType: 'app' as const },
-      ]
-      expect(attachPrerenderExclusions(sources, new Set())).toBe(sources)
+  describe('collectPrerenderExcludedPaths', () => {
+    it('records both the actual prerendered route and any custom sitemap location', () => {
+      const excluded = collectPrerenderExcludedPaths([
+        {
+          route: '/private',
+          _sitemap: {
+            loc: 'https://example.com/private',
+            _sitemap: false,
+            _excludedLocs: ['https://example.com/alias'],
+          },
+        },
+        {
+          route: '/public',
+          _sitemap: { loc: '/public' },
+        },
+      ])
+      expect(Array.from(excluded)).toEqual([
+        'https://example.com/private',
+        'https://example.com/alias',
+      ])
     })
   })
 
   describe('filterPrerenderExcludedUrls', () => {
-    it('filters expanded and fetched URLs against prerender-excluded targets while preserving query variants and other origins', () => {
+    it('filters expanded and fetched URLs against prerender-excluded targets while preserving query variants and other origins, and prunes excluded hreflang alternatives', () => {
       const entries = [
         { loc: 'https://example.com/base/about', _path: { pathname: '/base/about' } },
         { loc: 'https://example.com/base/about?page=1', _path: { pathname: '/base/about' } },
         { loc: 'https://other.example/base/about', _path: { pathname: '/base/about' } },
-        { loc: 'https://example.com/base/fr/a-propos', _path: { pathname: '/base/fr/a-propos' } },
+        {
+          loc: 'https://example.com/base/fr/a-propos',
+          _path: { pathname: '/base/fr/a-propos' },
+          alternatives: [
+            { hreflang: 'en', href: 'https://example.com/base/about' },
+            { hreflang: 'fr', href: 'https://example.com/base/fr/a-propos' },
+          ],
+        },
         { loc: 'https://example.com/base/posts/secret', _path: { pathname: '/base/posts/secret' } },
         { loc: 'https://example.com/base/posts/public', _path: { pathname: '/base/posts/public' } },
       ]
@@ -194,6 +226,9 @@ describe('silent route drop warnings', () => {
         'https://other.example/base/about',
         'https://example.com/base/fr/a-propos',
         'https://example.com/base/posts/public',
+      ])
+      expect(filtered[2]?.alternatives).toEqual([
+        { hreflang: 'fr', href: 'https://example.com/base/fr/a-propos' },
       ])
     })
   })

@@ -122,27 +122,28 @@ function hasIgnoredImageAncestor(element: ElementNode): boolean {
 const HTTP_PROTOCOL_RE = /^https?:\/\//i
 const SENTINEL_ORIGIN_A = 'https://a.invalid'
 const SENTINEL_ORIGIN_B = 'http://b.invalid'
-const NON_HEAD_ANCESTORS = new Set(['body', 'template', 'noscript', 'svg', 'math', 'iframe'])
 // HTML5 §13.2.6.4.4 ("in head" insertion mode): any other top-level element implies <body> start.
 const HEAD_METADATA_TAGS = new Set(['base', 'basefont', 'bgsound', 'link', 'meta', 'noframes', 'noscript', 'script', 'style', 'template', 'title'])
 
-function hasNoForbiddenHeadAncestor(element: ElementNode): boolean {
-  let current = element.parent
-  while (current && current.type === ELEMENT_NODE) {
-    const tag = String(current.name || '').toLowerCase()
-    if (NON_HEAD_ANCESTORS.has(tag))
-      return false
-    current = current.parent
-  }
-  return true
+function isRootElement(element: ElementNode): boolean {
+  return !element.parent || element.parent.type !== ELEMENT_NODE
 }
 
-function isInActiveHead(element: ElementNode, hasDocumentHead: boolean, seenImplicitBody: boolean): boolean {
+function isActiveHeadElement(element: ElementNode): boolean {
+  if (String(element.name || '').toLowerCase() !== 'head')
+    return false
   const parent = element.parent
-  if (parent && parent.type === ELEMENT_NODE) {
-    return String(parent.name || '').toLowerCase() === 'head' && hasNoForbiddenHeadAncestor(parent as ElementNode)
-  }
-  return !hasDocumentHead && !seenImplicitBody
+  if (!parent || parent.type !== ELEMENT_NODE)
+    return true
+  const parentEl = parent as ElementNode
+  return String(parentEl.name || '').toLowerCase() === 'html' && isRootElement(parentEl)
+}
+
+function isInActiveHead(element: ElementNode, activeHeadElement: ElementNode | null, hasDocumentRoot: boolean, seenImplicitBody: boolean): boolean {
+  const parent = element.parent
+  if (parent && parent.type === ELEMENT_NODE)
+    return activeHeadElement !== null && parent === activeHeadElement
+  return !hasDocumentRoot && !seenImplicitBody
 }
 
 function isBlockingRobotsMeta(content: string): boolean {
@@ -255,7 +256,7 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
           allowed.add(origin.toLowerCase())
         }
       }
-      const isSchemeRelative = canonical.host === canonicalB.host && canonical.protocol !== canonicalB.protocol
+      const isSchemeRelative = canonical.hostname === canonicalB.hostname && canonical.protocol !== canonicalB.protocol
       if (isSchemeRelative) {
         const candidateSchemes = schemes.size ? Array.from(schemes) : ['https:']
         const matchedOrigin = candidateSchemes.some((scheme) => {
@@ -316,26 +317,33 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
   let baseHref: string | undefined
   let canonicalHref: string | undefined
   let isBlocked = false
-  let hasDocumentHead = false
+  let activeHeadElement: ElementNode | null = null
+  let hasDocumentRoot = false
   let seenImplicitBody = false
   walkSync(doc, (node) => {
-    if (!hasDocumentHead && node.type === ELEMENT_NODE) {
-      const tag = String((node as ElementNode).name || '').toLowerCase()
-      if ((tag === 'head' || tag === 'html') && hasNoForbiddenHeadAncestor(node as ElementNode))
-        hasDocumentHead = true
+    if (node.type === ELEMENT_NODE) {
+      const el = node as ElementNode
+      const tag = String(el.name || '').toLowerCase()
+      if (!activeHeadElement && isActiveHeadElement(el)) {
+        activeHeadElement = el
+        hasDocumentRoot = true
+      }
+      else if (tag === 'html' && isRootElement(el)) {
+        hasDocumentRoot = true
+      }
     }
   })
 
   // First pass: find main element and collect document-level elements
   walkSync(doc, (node) => {
-    if (!hasDocumentHead && !seenImplicitBody && node.type === TEXT_NODE && (!node.parent || node.parent.type !== ELEMENT_NODE) && String((node as { value?: string }).value || '').trim()) {
+    if (!hasDocumentRoot && !seenImplicitBody && node.type === TEXT_NODE && (!node.parent || node.parent.type !== ELEMENT_NODE) && String((node as { value?: string }).value || '').trim()) {
       seenImplicitBody = true
       return
     }
     if (node.type === ELEMENT_NODE) {
       const element = node as ElementNode
       const attrs = element.attributes || {}
-      if (!hasDocumentHead && !seenImplicitBody && (!element.parent || element.parent.type !== ELEMENT_NODE)) {
+      if (!hasDocumentRoot && !seenImplicitBody && isRootElement(element)) {
         const tag = String(element.name || '').toLowerCase()
         if (!HEAD_METADATA_TAGS.has(tag))
           seenImplicitBody = true
@@ -367,7 +375,7 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
         }
       }
 
-      if (!hasBaseHref && element.name === 'base' && 'href' in attrs && isInActiveHead(element, hasDocumentHead, seenImplicitBody)) {
+      if (!hasBaseHref && element.name === 'base' && 'href' in attrs && isInActiveHead(element, activeHeadElement, hasDocumentRoot, seenImplicitBody)) {
         hasBaseHref = true
         baseHref = sanitizeString(attrs.href)
       }
@@ -377,7 +385,7 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
         const href = sanitizeString(attrs.href)
 
         // Collect first canonical link from active document head for parity check
-        if (!canonicalHref && href && isInActiveHead(element, hasDocumentHead, seenImplicitBody) && rel.toLowerCase().split(/\s+/).includes('canonical')) {
+        if (!canonicalHref && href && isInActiveHead(element, activeHeadElement, hasDocumentRoot, seenImplicitBody) && rel.toLowerCase().split(/\s+/).includes('canonical')) {
           canonicalHref = href
         }
 
