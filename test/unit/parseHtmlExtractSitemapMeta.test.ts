@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resolvePrerenderCanonicalUrl } from '../../src/prerender'
 import { parseHtmlExtractSitemapMeta } from '../../src/utils/parseHtmlExtractSitemapMeta'
 
 describe('parseHtmlExtractSitemapMeta', () => {
@@ -590,6 +591,97 @@ describe('parseHtmlExtractSitemapMeta', () => {
         </head>
       `, { lastmod: true, route: '/about', canonicalUrl: 'https://example.com/about' })
       expect(output).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+    })
+
+    it('compares paths without pinning primary site origin when canonicalUrl is relative even with resolveUrl', () => {
+      const output = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://german-brand.de/about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl: '/about',
+        resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
+      })
+      expect(output).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const mismatched = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://german-brand.de/other">
+        </head>
+      `, {
+        route: '/about',
+        canonicalUrl: '/about',
+        resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
+      })
+      expect(mismatched).toBe(null)
+    })
+
+    it('resolves multiDomainLocales prerender routes without pinning site.url origin', () => {
+      const canonicalUrl = resolvePrerenderCanonicalUrl(
+        { route: '/about' },
+        {
+          siteUrl: 'https://english-brand.com',
+          baseURL: '/',
+          autoI18n: {
+            multiDomainLocales: true,
+            defaultLocale: 'en',
+            strategy: 'prefix_except_default',
+            locales: [
+              { code: 'en', _hreflang: 'en', _sitemap: 'en' },
+              { code: 'de', _hreflang: 'de', _sitemap: 'de' },
+            ],
+          },
+        },
+      )
+      expect(canonicalUrl).toBe('/about')
+
+      const kept = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://german-brand.de/about">
+          <meta property="article:modified_time" content="2024-01-01T00:00:00Z">
+        </head>
+      `, {
+        lastmod: true,
+        route: '/about',
+        canonicalUrl,
+        resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
+      })
+      expect(kept).toEqual({ lastmod: '2024-01-01T00:00:00Z' })
+
+      const excluded = parseHtmlExtractSitemapMeta(`
+        <head>
+          <link rel="canonical" href="https://german-brand.de/other">
+        </head>
+      `, {
+        route: '/about',
+        canonicalUrl,
+        resolveUrl: s => s.startsWith('/') ? `https://english-brand.com${s}` : s,
+      })
+      expect(excluded).toBe(null)
+    })
+
+    it('resolves differentDomains locale origin for prerender canonical checks', () => {
+      const canonicalUrl = resolvePrerenderCanonicalUrl(
+        { route: '/fr/a-propos' },
+        {
+          siteUrl: 'https://nuxtseo.com',
+          baseURL: '/',
+          localeCodes: new Set(['en', 'fr']),
+          autoI18n: {
+            differentDomains: true,
+            defaultLocale: 'en',
+            strategy: 'prefix',
+            locales: [
+              { code: 'en', domain: 'nuxtseo.com', _hreflang: 'en-US', _sitemap: 'en-US' },
+              { code: 'fr', domain: 'fr.nuxtseo.com', _hreflang: 'fr-FR', _sitemap: 'fr-FR' },
+            ],
+          },
+        },
+      )
+      expect(canonicalUrl).toBe('https://fr.nuxtseo.com/fr/a-propos')
     })
   })
 

@@ -36,6 +36,50 @@ export function includesSitemapRoot(sitemapName: string, routes: string[]) {
 
 const NuxtRedirectHtmlRegex = /<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=([^"]+)"><\/head><\/html>/ // eslint-disable-line regexp/no-unused-capturing-group
 
+export function resolvePrerenderCanonicalUrl(
+  route: { route: string, _sitemap?: unknown },
+  context: {
+    siteUrl?: string
+    trailingSlash?: boolean
+    baseURL?: string
+    autoI18n?: ModuleRuntimeConfig['autoI18n']
+    localeCodes?: Set<string>
+  },
+): string {
+  const loc = typeof route._sitemap === 'object' && route._sitemap !== null && 'loc' in route._sitemap
+    ? (route._sitemap as { loc?: unknown }).loc
+    : undefined
+  if (typeof loc === 'string' && /^https?:\/\//i.test(loc))
+    return loc
+
+  const base = context.baseURL || '/'
+  if (context.autoI18n?.multiDomainLocales) {
+    // Multi-domain routes have no single build-time host: return a relative path
+    // so canonical parity compares path/query without pinning site.url's origin.
+    return resolveSitePath(route.route, {
+      absolute: false,
+      siteUrl: '',
+      trailingSlash: context.trailingSlash,
+      base,
+      withBase: true,
+    })
+  }
+
+  let localeDomain: string | undefined
+  if (context.autoI18n?.differentDomains && context.localeCodes) {
+    const [matchedLocale] = splitForLocales(route.route, context.localeCodes)
+    const locale = matchedLocale || context.autoI18n.defaultLocale
+    localeDomain = context.autoI18n.locales.find(l => l.code === locale)?.domain
+  }
+  return resolveSitePath(route.route, {
+    absolute: true,
+    siteUrl: localeDomain ? withHttps(localeDomain) : (context.siteUrl || ''),
+    trailingSlash: context.trailingSlash,
+    base,
+    withBase: true,
+  })
+}
+
 export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
   const { runtimeConfig: options, logger, generateGlobalSources, generateChildSources, prerenderSitemap } = _options
   nuxt.options.nitro.prerender = nuxt.options.nitro.prerender || {}
@@ -107,27 +151,13 @@ export async function readSourcesFromFilesystem(filename) {
       }
 
       const siteConfig = useSiteConfig(nuxt)
-      let canonicalUrl: string | undefined
-      if (typeof route._sitemap === 'object' && typeof route._sitemap?.loc === 'string' && /^https?:\/\//i.test(route._sitemap.loc)) {
-        canonicalUrl = route._sitemap.loc
-      }
-      else if (!options.autoI18n?.multiDomainLocales) {
-        let localeDomain: string | undefined
-        if (options.autoI18n?.differentDomains && localeCodes) {
-          const [matchedLocale] = splitForLocales(route.route, localeCodes)
-          const locale = matchedLocale || options.autoI18n.defaultLocale
-          localeDomain = options.autoI18n.locales.find(l => l.code === locale)?.domain
-        }
-        canonicalUrl = localeDomain
-          ? resolveSitePath(route.route, {
-              absolute: true,
-              siteUrl: withHttps(localeDomain),
-              trailingSlash: siteConfig.trailingSlash,
-              base: nuxt.options.app.baseURL || '/',
-              withBase: true,
-            })
-          : withSiteUrl(route.route, { withBase: true })
-      }
+      const canonicalUrl = resolvePrerenderCanonicalUrl(route, {
+        siteUrl: siteConfig.url,
+        trailingSlash: siteConfig.trailingSlash,
+        baseURL: nuxt.options.app.baseURL,
+        autoI18n: options.autoI18n,
+        localeCodes,
+      })
 
       const extractedMeta = parseHtmlExtractSitemapMeta(html, {
         images: options.discoverImages,
