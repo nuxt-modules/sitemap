@@ -211,6 +211,15 @@ export interface NormalizedExcludedTarget {
   pathWithSearch: string
 }
 
+function normalizeSortedSearch(search: string): string {
+  if (!search || search === '?')
+    return ''
+  const params = new URLSearchParams(search)
+  params.sort()
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
+
 export function normalizeExcludedTarget(raw: string, baseURL?: string): NormalizedExcludedTarget {
   const parsed = parseURL(raw)
   let origin: string | undefined
@@ -226,7 +235,7 @@ export function normalizeExcludedTarget(raw: string, baseURL?: string): Normaliz
   if (baseURL && baseURL !== '/')
     pathname = withoutBase(pathname, baseURL)
   const normalizedPath = withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
-  const search = parsed.search && parsed.search !== '?' ? parsed.search : ''
+  const search = normalizeSortedSearch(parsed.search || '')
   return { origin, pathWithSearch: `${normalizedPath}${search}` }
 }
 
@@ -241,10 +250,11 @@ export function matchesExcludedTarget(entry: NormalizedExcludedTarget, excluded:
 /**
  * Filter resolved sitemap entries against routes excluded during prerendering
  * (redirects, robots/googlebot noindex, or non-canonical pages).
- * Preserves query-string variants (e.g. `/catalog?page=1`) and distinct origins,
- * and prunes excluded URLs from sibling `alternatives` (hreflang links).
+ * Preserves explicit user-provided entries (`_userProvided`), query-string
+ * variants (e.g. `/catalog?page=1`), and distinct origins, and prunes excluded
+ * URLs from sibling `alternatives` (hreflang links).
  */
-export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null, alternatives?: AlternativeEntry[] }>(
+export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null, alternatives?: AlternativeEntry[], _userProvided?: boolean }>(
   entries: T[],
   excludedPaths: Iterable<string>,
   baseURL?: string,
@@ -263,8 +273,28 @@ export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { p
   if (!excludedByPathWithSearch.size)
     return entries
 
-  const isExcluded = (raw: string): boolean => {
+  const preservedUserTargets = new Map<string, NormalizedExcludedTarget[]>()
+  for (const entry of entries) {
+    if (!entry._userProvided)
+      continue
+    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
+    if (!raw)
+      continue
+    const target = normalizeExcludedTarget(raw, baseURL)
+    const bucket = preservedUserTargets.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      preservedUserTargets.set(target.pathWithSearch, [target])
+  }
+
+  const isExcluded = (raw: string, respectUserOverride = false): boolean => {
     const candidate = normalizeExcludedTarget(raw, baseURL)
+    if (respectUserOverride) {
+      const preserved = preservedUserTargets.get(candidate.pathWithSearch)
+      if (preserved?.some(target => matchesExcludedTarget(candidate, target)))
+        return false
+    }
     const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
     return !!matching && matching.some(target => matchesExcludedTarget(candidate, target))
   }
@@ -272,10 +302,10 @@ export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { p
   const result: T[] = []
   for (const entry of entries) {
     const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
-    if (raw && isExcluded(raw))
+    if (!entry._userProvided && raw && isExcluded(raw))
       continue
     if (entry.alternatives?.length) {
-      const prunedAlternatives = entry.alternatives.filter(alt => !alt.href || !isExcluded(String(alt.href)))
+      const prunedAlternatives = entry.alternatives.filter(alt => !alt.href || !isExcluded(String(alt.href), true))
       if (prunedAlternatives.length !== entry.alternatives.length) {
         result.push({ ...entry, alternatives: prunedAlternatives })
         continue

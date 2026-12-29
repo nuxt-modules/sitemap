@@ -449,6 +449,24 @@ export function findDroppedI18nPageRoutes(
         addPath(alt.href)
     }
   }
+  if (options?.pages) {
+    // Ignore routes explicitly disabled (`false`) in `i18n.pages` so intentional exclusions never warn.
+    for (const [pageKey, pageLocales] of Object.entries(options.pages)) {
+      const defaultPagePath = pageKey === 'index' ? '/' : withLeadingSlash(pageKey.replace(/\/index$/, ''))
+      const entries = Object.entries(pageLocales)
+      const allDisabled = entries.length > 0 && entries.every(([, val]) => val === false)
+      if (allDisabled)
+        addPath(defaultPagePath)
+      for (const [localeCode, customPath] of entries) {
+        if (customPath !== false)
+          continue
+        if (options.strategy !== 'prefix')
+          addPath(defaultPagePath)
+        if (options.strategy !== 'no_prefix')
+          addPath(joinURL('/', localeCode, defaultPagePath))
+      }
+    }
+  }
   // Only multiDomainLocales with a prefixing strategy emits single-locale transform seeds
   // instead of concrete per-locale URLs, so expand raw mappings only in that mode.
   if (options?.pages && options.multiDomainLocales && options.strategy !== 'no_prefix') {
@@ -494,20 +512,27 @@ export function formatI18nPagesDropWarning(i18nModule: string, droppedRoutes: st
   const sample = droppedRoutes.slice(0, 3).map(r => `\`${r}\``).join(', ')
   const extra = droppedRoutes.length > 3 ? ` (+${droppedRoutes.length - 3} more)` : ''
   const count = droppedRoutes.length
-  return `\`${i18nModule}\` \`pages\` config excludes the \`nuxt:pages\` sitemap source, omitting ${count} page route${count === 1 ? '' : 's'} (${sample}${extra}). Add them to \`i18n.pages\` or set \`sitemap: { autoI18n: false }\` to include them.`
+  return `\`${i18nModule}\` \`pages\` config excludes the \`nuxt:pages\` sitemap source, omitting ${count} page route${count === 1 ? '' : 's'} (${sample}${extra}). Add them to \`i18n.pages\` or \`sitemap.urls\` to include them.`
 }
 
-export function shouldWarnMissingContentSitemapSchema(
-  collection: { name?: string, type?: string, private?: boolean, fields?: Record<string, unknown> },
-  warned: Set<string>,
-): boolean {
-  if (!collection.name || warned.has(collection.name))
-    return false
-  if (collection.type !== 'page' || collection.private)
-    return false
-  return !collection.fields || !('sitemap' in collection.fields)
+/**
+ * Only warn about missing `defineSitemapSchema()` when zero public `page`
+ * collections opted in. If the user already opted at least one page collection
+ * in, omitting other page collections (e.g. partials or drafts) is intentional.
+ */
+export function resolveMissingContentSitemapSchemaCollections(
+  collectionsWithSchema: ReadonlySet<string>,
+  collectionsWithoutSchema: ReadonlySet<string>,
+): string[] {
+  if (collectionsWithSchema.size > 0 || collectionsWithoutSchema.size === 0)
+    return []
+  return Array.from(collectionsWithoutSchema)
 }
 
-export function formatMissingContentSitemapSchemaWarning(collectionName: string): string {
-  return `@nuxt/content collection \`${collectionName}\` has no \`sitemap\` schema field, so its pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to its schema to include them. See https://nuxtseo.com/sitemap/guides/content`
+export function formatMissingContentSitemapSchemaWarning(collectionNames: string[]): string {
+  if (collectionNames.length === 1) {
+    return `@nuxt/content page collection \`${collectionNames[0]}\` has no \`sitemap\` schema field, so its pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to its schema to include them. See https://nuxtseo.com/sitemap/guides/content`
+  }
+  const names = collectionNames.map(name => `\`${name}\``).join(', ')
+  return `@nuxt/content page collections (${names}) have no \`sitemap\` schema field, so their pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to a collection schema to include it. See https://nuxtseo.com/sitemap/guides/content`
 }

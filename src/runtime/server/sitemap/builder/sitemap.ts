@@ -60,15 +60,39 @@ export async function buildResolvedSitemapUrls(
       error: source.error || 'Unknown error',
     }))
 
+  const baseURL = useRuntimeConfig().app.baseURL || '/'
+  const excludedPaths = await prerenderExcludedPaths()
+  const appEntryCounts = new Map<unknown, number>()
+  if (excludedPaths.length) {
+    for (const source of sources) {
+      if (source.sourceType !== 'app')
+        continue
+      for (const u of source.urls)
+        appEntryCounts.set(u, (appEntryCounts.get(u) || 0) + 1)
+    }
+  }
+
   const resolvedCtx: SitemapInputCtx = {
     urls: sources.flatMap(s => s.urls),
     sitemapName: matchName,
     event: resolvers.event,
   }
   await nitro?.hooks.callHook('sitemap:input', resolvedCtx)
-  const baseURL = useRuntimeConfig().app.baseURL || '/'
-  const excludedPaths = await prerenderExcludedPaths()
-  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, resolvedCtx.urls, { autoI18n, isI18nMapped }, resolvers, baseURL)
+  // Mark entries from user sources (`sitemap.urls`, user `sources`, `sitemap:input` additions)
+  // so prerender canonical/meta exclusions only filter app-discovered entries.
+  const entriesInput = excludedPaths.length
+    ? resolvedCtx.urls.map((u) => {
+        const remainingApp = appEntryCounts.get(u) || 0
+        if (remainingApp > 0) {
+          appEntryCounts.set(u, remainingApp - 1)
+          return u
+        }
+        return typeof u === 'string'
+          ? { loc: u, _userProvided: true }
+          : { ...u, _userProvided: true }
+      })
+    : resolvedCtx.urls
+  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, entriesInput, { autoI18n, isI18nMapped }, resolvers, baseURL)
 
   const localeSitemapKeys = isI18nMapped && autoI18n ? autoI18n.locales.map(l => l._sitemap) : []
   if (isMultiSitemap) {

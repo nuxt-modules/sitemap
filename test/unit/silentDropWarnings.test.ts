@@ -6,7 +6,7 @@ import {
   findDroppedI18nPageRoutes,
   formatI18nPagesDropWarning,
   formatMissingContentSitemapSchemaWarning,
-  shouldWarnMissingContentSitemapSchema,
+  resolveMissingContentSitemapSchemaCollections,
 } from '../../src/utils-internal/nuxtSitemap'
 
 describe('silent route drop warnings', () => {
@@ -93,6 +93,21 @@ describe('silent route drop warnings', () => {
       expect(dropped).toEqual(['/ueber'])
     })
 
+    it('ignores routes explicitly disabled with false in i18n.pages', () => {
+      const dropped = findDroppedI18nPageRoutes(
+        [{ loc: '/secret' }, { loc: '/en/secret' }, { loc: '/fr/secret' }, { loc: '/en/services' }, { loc: '/fr/offres' }, { loc: '/pricing' }],
+        [{ loc: '/fr/offres' }],
+        {
+          strategy: 'prefix',
+          pages: {
+            'secret': { en: false, fr: false },
+            'services/index': { en: false, fr: '/offres' },
+          },
+        },
+      )
+      expect(dropped).toEqual(['/pricing'])
+    })
+
     it('returns uncovered static page routes without duplicates', () => {
       const dropped = findDroppedI18nPageRoutes(
         ['/en', '/en/about', '/en/pricing', '/en/pricing/', '/no-i18n'],
@@ -103,45 +118,41 @@ describe('silent route drop warnings', () => {
   })
 
   describe('formatI18nPagesDropWarning', () => {
-    it('lists up to three routes and summarizes the rest', () => {
+    it('lists up to three routes and summarizes the rest without suggesting autoI18n: false', () => {
       const message = formatI18nPagesDropWarning('@nuxtjs/i18n', ['/en', '/en/pricing', '/en/contact', '/en/blog'])
       expect(message).toContain('@nuxtjs/i18n')
       expect(message).toContain('nuxt:pages')
       expect(message).toContain('4 page routes')
       expect(message).toContain('`/en`, `/en/pricing`, `/en/contact` (+1 more)')
       expect(message).toContain('i18n.pages')
-      expect(message).toContain('autoI18n: false')
+      expect(message).toContain('sitemap.urls')
+      expect(message).not.toContain('autoI18n: false')
     })
 
     it('uses singular wording for one dropped route', () => {
       const message = formatI18nPagesDropWarning('@nuxtjs/i18n', ['/privacy'])
-      expect(message).toContain('1 page route (`\/privacy`)')
+      expect(message).toContain('1 page route (`/privacy`)')
     })
   })
 
-  describe('shouldWarnMissingContentSitemapSchema', () => {
-    it('warns once for a public page collection without a sitemap field', () => {
-      const warned = new Set<string>()
-      const collection = { name: 'docs', type: 'page', private: false, fields: { title: 'string', path: 'string' } }
-      expect(shouldWarnMissingContentSitemapSchema(collection, warned)).toBe(true)
-      warned.add('docs')
-      expect(shouldWarnMissingContentSitemapSchema(collection, warned)).toBe(false)
+  describe('resolveMissingContentSitemapSchemaCollections', () => {
+    it('returns missing public page collections when zero public page collections opt in', () => {
+      expect(resolveMissingContentSitemapSchemaCollections(new Set(), new Set(['docs', 'blog']))).toEqual(['docs', 'blog'])
     })
 
-    it.each([
-      ['collection already has sitemap field', { name: 'docs', type: 'page', private: false, fields: { sitemap: 'json' } }],
-      ['data collection', { name: 'authors', type: 'data', private: false, fields: { name: 'string' } }],
-      ['private page collection', { name: 'internal', type: 'page', private: true, fields: { title: 'string' } }],
-      ['unnamed collection', { type: 'page', private: false, fields: {} }],
-    ])('does not warn for %s', (_, collection) => {
-      expect(shouldWarnMissingContentSitemapSchema(collection, new Set())).toBe(false)
+    it('returns empty array when at least one public page collection already opted in', () => {
+      expect(resolveMissingContentSitemapSchemaCollections(new Set(['docs']), new Set(['partials', 'drafts']))).toEqual([])
     })
 
     it('formats an actionable warning mentioning defineSitemapSchema', () => {
-      const message = formatMissingContentSitemapSchemaWarning('docs')
-      expect(message).toContain('`docs`')
-      expect(message).toContain('defineSitemapSchema()')
-      expect(message).toContain('https://nuxtseo.com/sitemap/guides/content')
+      const single = formatMissingContentSitemapSchemaWarning(['docs'])
+      expect(single).toContain('`docs`')
+      expect(single).toContain('defineSitemapSchema()')
+      expect(single).toContain('https://nuxtseo.com/sitemap/guides/content')
+
+      const multi = formatMissingContentSitemapSchemaWarning(['docs', 'blog'])
+      expect(multi).toContain('`docs`, `blog`')
+      expect(multi).toContain('defineSitemapSchema()')
     })
   })
 
@@ -229,6 +240,22 @@ describe('silent route drop warnings', () => {
       ])
       expect(filtered[2]?.alternatives).toEqual([
         { hreflang: 'fr', href: 'https://example.com/base/fr/a-propos' },
+      ])
+    })
+
+    it('keeps explicit user-provided entries and normalizes query parameter order', () => {
+      const entries = [
+        { loc: 'https://example.com/about', _userProvided: true },
+        { loc: 'https://example.com/search?b=2&a=1' },
+        { loc: 'https://example.com/search?a=1&b=3' },
+      ]
+      const filtered = filterPrerenderExcludedUrls(entries, [
+        'https://example.com/about',
+        'https://example.com/search?a=1&b=2',
+      ])
+      expect(filtered.map(e => e.loc)).toEqual([
+        'https://example.com/about',
+        'https://example.com/search?a=1&b=3',
       ])
     })
   })

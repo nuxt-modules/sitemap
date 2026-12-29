@@ -62,9 +62,9 @@ import {
   needsRootChunkMiddleware,
   resolveExcludedAppSources,
   resolveIgnoredMultiSitemapKeys,
+  resolveMissingContentSitemapSchemaCollections,
   resolvePageMetaExcludedPaths,
   resolveUrls,
-  shouldWarnMissingContentSitemapSchema,
 } from './utils-internal/nuxtSitemap.ts'
 import { hasDataSitemapIgnore, isAriaHidden, isIgnoredSitemapImage } from './utils/parseHtmlExtractSitemapMeta.ts'
 
@@ -266,7 +266,6 @@ export default defineNuxtModule<ModuleOptions>({
     let normalisedLocales: AutoI18nConfig['locales'] = []
     let usingI18nPages = false
     let autoExcludedNuxtPagesForI18n = false
-    let i18nPagesSourceUrls: NonNullable<SitemapSourceBase['urls']> = []
     let warnedI18nPagesDrop = false
     const i18nModule = ['@nuxtjs/i18n', 'nuxt-i18n-micro'].find(s => hasNuxtModule(s))
     if (i18nModule) {
@@ -340,7 +339,6 @@ export default defineNuxtModule<ModuleOptions>({
           }
         }
         appGlobalSources.push(i18nPagesSources)
-        i18nPagesSourceUrls = i18nPagesSources.urls!
         // pages will be wrong
         if (Array.isArray(config.excludeAppSources) && !config.excludeAppSources.includes('nuxt:pages')) {
           config.excludeAppSources.push('nuxt:pages')
@@ -551,9 +549,9 @@ export default defineNuxtModule<ModuleOptions>({
       logger.warn('Nuxt Content v2 is not supported, so its pages are not in the sitemap. Upgrade to Nuxt Content v3.')
     const isComarkContent = contentProvider._tag === 'Comark'
     const nuxtV3Collections = new Set<string>()
-    const warnedMissingSitemapSchemaCollections = new Set<string>()
-    const isContentSourceExcluded = config.excludeAppSources === true
-      || (Array.isArray(config.excludeAppSources) && config.excludeAppSources.includes('@nuxt/content@v3:urls'))
+    const publicPageCollectionsWithSitemapSchema = new Set<string>()
+    const publicPageCollectionsWithoutSitemapSchema = new Set<string>()
+    let warnedMissingContentSitemapSchema = false
     setupContentRuntime(contentProvider, nuxt)
 
     // Both @nuxt/content v3 and comark-content fire this hook with the same context
@@ -571,16 +569,18 @@ export default defineNuxtModule<ModuleOptions>({
             path: string
           } & Record<string, any>
           nuxtV3Collections.add(ctx.collection.name)
+          if (options.requireCollectionField && ctx.collection.type === 'page' && !ctx.collection.private && ctx.collection.name) {
+            if (ctx.collection.fields && 'sitemap' in ctx.collection.fields)
+              publicPageCollectionsWithSitemapSchema.add(ctx.collection.name)
+            else
+              publicPageCollectionsWithoutSitemapSchema.add(ctx.collection.name)
+          }
           // ignore .dot files and paths
           if (String(ctx.content.path).includes('/.')) {
             ctx.content.sitemap = null
             return
           }
           if (options.requireCollectionField && (!ctx.collection.fields || !('sitemap' in ctx.collection.fields))) {
-            if (!nuxt.options._prepare && !isContentSourceExcluded && shouldWarnMissingContentSitemapSchema(ctx.collection, warnedMissingSitemapSchemaCollections)) {
-              warnedMissingSitemapSchemaCollections.add(ctx.collection.name)
-              logger.warn(formatMissingContentSitemapSchemaWarning(ctx.collection.name))
-            }
             ctx.content.sitemap = null
             return
           }
@@ -1007,7 +1007,8 @@ export default defineNuxtModule<ModuleOptions>({
         },
         autoI18n: !!resolvedAutoI18n,
       })
-      if (!pageSource.length) {
+      const hasStaticPages = pageSource.length > 0
+      if (!hasStaticPages) {
         pageSource.push(nuxt.options.app.baseURL || '/')
       }
       // Dedupe: remove pages that were prerendered (prerender data takes precedence)
@@ -1040,13 +1041,42 @@ export default defineNuxtModule<ModuleOptions>({
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
       })
-      if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && pages.length > 0) {
-        const i18nPagesSourceExcluded = Array.isArray(excludedAppSources)
-          && excludedAppSources.includes(`${i18nModule}:pages` as AppSourceContext)
-        const routeRulesSourceExcluded = Array.isArray(excludedAppSources)
-          && excludedAppSources.includes('nuxt:route-rules')
+      if (!resolvedConfigUrls && config.urls) {
+        const urls = await resolveUrls(config.urls, { path: 'sitemap:urls', logger })
+        if (urls.length) {
+          userGlobalSources.push({
+            context: {
+              name: 'sitemap:urls',
+              description: 'Set with the `sitemap.urls` config.',
+            },
+            urls,
+          })
+        }
+        resolvedConfigUrls = true
+      }
+      if (isNuxtContentV3 && !warnedMissingContentSitemapSchema && !nuxt.options._prepare && excludedAppSources !== true) {
+        const contentSourceExcluded = Array.isArray(excludedAppSources)
+          && excludedAppSources.includes('@nuxt/content@v3:urls')
+        if (!contentSourceExcluded) {
+          const missingCollections = resolveMissingContentSitemapSchemaCollections(
+            publicPageCollectionsWithSitemapSchema,
+            publicPageCollectionsWithoutSitemapSchema,
+          )
+          if (missingCollections.length > 0) {
+            warnedMissingContentSitemapSchema = true
+            logger.warn(formatMissingContentSitemapSchemaWarning(missingCollections))
+          }
+        }
+      }
+      if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && hasStaticPages) {
+        const excludedAppSourceSet = new Set(Array.isArray(excludedAppSources) ? excludedAppSources : [])
+        const i18nPagesSourceExcluded = excludedAppSourceSet.has(`${i18nModule}:pages` as AppSourceContext)
+        const routeRulesSourceExcluded = excludedAppSourceSet.has('nuxt:route-rules')
         const coveredUrls = [
-          ...(i18nPagesSourceExcluded ? [] : i18nPagesSourceUrls),
+          ...appGlobalSources
+            .filter(s => !excludedAppSourceSet.has(s.context.name as AppSourceContext))
+            .flatMap(s => s.urls || []),
+          ...userGlobalSources.flatMap(s => (typeof s === 'object' && !Array.isArray(s) && s.urls) ? s.urls : []),
           ...(routeRulesSourceExcluded ? [] : filteredRouteRules),
         ]
         const droppedRoutes = findDroppedI18nPageRoutes(
@@ -1065,19 +1095,6 @@ export default defineNuxtModule<ModuleOptions>({
           warnedI18nPagesDrop = true
           logger.warn(formatI18nPagesDropWarning(i18nModule!, droppedRoutes))
         }
-      }
-      if (!resolvedConfigUrls && config.urls) {
-        const urls = await resolveUrls(config.urls, { path: 'sitemap:urls', logger })
-        if (urls.length) {
-          userGlobalSources.push({
-            context: {
-              name: 'sitemap:urls',
-              description: 'Set with the `sitemap.urls` config.',
-            },
-            urls,
-          })
-        }
-        resolvedConfigUrls = true
       }
       const keptAppSources = excludedAppSources === true
         ? []

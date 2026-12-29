@@ -125,18 +125,27 @@ const SENTINEL_ORIGIN_B = 'http://b.invalid'
 // HTML5 §13.2.6.4.4 ("in head" insertion mode): any other top-level element implies <body> start.
 const HEAD_METADATA_TAGS = new Set(['base', 'basefont', 'bgsound', 'link', 'meta', 'noframes', 'noscript', 'script', 'style', 'template', 'title'])
 
-function isRootElement(element: ElementNode): boolean {
-  return !element.parent || element.parent.type !== ELEMENT_NODE
+function isLocalhostHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return lower === 'localhost'
+    || lower.endsWith('.localhost')
+    || lower === '127.0.0.1'
+    || lower === '0.0.0.0'
+    || lower === '[::1]'
+    || lower === '::1'
 }
 
-function isActiveHeadElement(element: ElementNode): boolean {
-  if (String(element.name || '').toLowerCase() !== 'head')
-    return false
-  const parent = element.parent
-  if (!parent || parent.type !== ELEMENT_NODE)
-    return true
-  const parentEl = parent as ElementNode
-  return String(parentEl.name || '').toLowerCase() === 'html' && isRootElement(parentEl)
+function normalizeQueryString(search: string): string {
+  if (!search || search === '?')
+    return ''
+  const params = new URLSearchParams(search)
+  params.sort()
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
+
+function isRootElement(element: ElementNode): boolean {
+  return !element.parent || element.parent.type !== ELEMENT_NODE
 }
 
 function isInActiveHead(element: ElementNode, activeHeadElement: ElementNode | null, hasDocumentRoot: boolean, seenImplicitBody: boolean): boolean {
@@ -202,14 +211,14 @@ function resolveCanonicalAgainstOrigin(
   }
 }
 
-function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined, options: ParseHtmlExtractSitemapMetaOptions): boolean {
+function checkCanonicalMismatch(canonicalHref: string, baseHref: string | undefined, options: ParseHtmlExtractSitemapMetaOptions): { mismatch: boolean, expectedUrl?: string } {
   const expectedRaw = options.canonicalUrl ?? (
     options.route
       ? (options.route.startsWith('/') && options.resolveUrl ? options.resolveUrl(options.route) : options.route)
       : undefined
   )
   if (!expectedRaw)
-    return false
+    return { mismatch: false }
 
   const hasExpectedOrigin = HTTP_PROTOCOL_RE.test(expectedRaw)
   let expected: URL
@@ -218,7 +227,7 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
   if (hasExpectedOrigin) {
     const resolved = resolveCanonicalAgainstOrigin(expectedRaw, options.route, canonicalHref, baseHref)
     if (!resolved)
-      return false
+      return { mismatch: false }
     expected = resolved.expected
     canonical = resolved.canonical
   }
@@ -226,18 +235,19 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
     const resolvedA = resolveCanonicalAgainstOrigin(expectedRaw, options.route, canonicalHref, baseHref, SENTINEL_ORIGIN_A)
     const resolvedB = resolveCanonicalAgainstOrigin(expectedRaw, options.route, canonicalHref, baseHref, SENTINEL_ORIGIN_B)
     if (!resolvedA || !resolvedB)
-      return false
+      return { mismatch: false }
     expected = resolvedA.expected
     canonical = resolvedA.canonical
     canonicalB = resolvedB.canonical
   }
 
   if (canonical.protocol !== 'http:' && canonical.protocol !== 'https:')
-    return false
+    return { mismatch: false }
 
   if (hasExpectedOrigin) {
-    if (canonical.origin !== expected.origin)
-      return true
+    // Do not exclude production canonicals solely because the build ran against localhost.
+    if (!isLocalhostHostname(expected.hostname) && canonical.origin !== expected.origin)
+      return { mismatch: true, expectedUrl: expectedRaw }
   }
   else if (options.allowedOrigins?.length && canonicalB) {
     // Compare parsed URLs against two distinct sentinel origins (https://a.invalid vs http://b.invalid)
@@ -264,20 +274,20 @@ function isCanonicalMismatch(canonicalHref: string, baseHref: string | undefined
           return candidate ? allowed.has(candidate.canonical.origin) : false
         })
         if (!matchedOrigin)
-          return true
+          return { mismatch: true, expectedUrl: expectedRaw }
       }
       else if (!allowed.has(canonical.origin)) {
-        return true
+        return { mismatch: true, expectedUrl: expectedRaw }
       }
     }
   }
 
-  if (canonical.search !== expected.search)
-    return true
+  if (normalizeQueryString(canonical.search) !== normalizeQueryString(expected.search))
+    return { mismatch: true, expectedUrl: expectedRaw }
 
   const expectedPath = fixSlashes(options.trailingSlash, expected.pathname)
   const canonicalPath = fixSlashes(options.trailingSlash, canonical.pathname)
-  return canonicalPath !== expectedPath
+  return { mismatch: canonicalPath !== expectedPath, expectedUrl: expectedRaw }
 }
 
 export interface ParseHtmlExtractSitemapMetaOptions {
@@ -290,6 +300,7 @@ export interface ParseHtmlExtractSitemapMetaOptions {
   canonicalUrl?: string
   allowedOrigins?: string[]
   trailingSlash?: boolean
+  onCanonicalMismatch?: (info: { canonicalHref: string, expectedUrl: string }) => void
 }
 
 export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExtractSitemapMetaOptions): Partial<SitemapUrl> | null {
@@ -320,19 +331,26 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
   let activeHeadElement: ElementNode | null = null
   let hasDocumentRoot = false
   let seenImplicitBody = false
-  walkSync(doc, (node) => {
-    if (node.type === ELEMENT_NODE) {
-      const el = node as ElementNode
-      const tag = String(el.name || '').toLowerCase()
-      if (!activeHeadElement && isActiveHeadElement(el)) {
-        activeHeadElement = el
-        hasDocumentRoot = true
-      }
-      else if (tag === 'html' && isRootElement(el)) {
-        hasDocumentRoot = true
+  for (const child of (doc.children || []) as any[]) {
+    if (child.type !== ELEMENT_NODE)
+      continue
+    const tag = String(child.name || '').toLowerCase()
+    if (tag === 'head') {
+      activeHeadElement ||= child as ElementNode
+      hasDocumentRoot = true
+    }
+    else if (tag === 'html') {
+      hasDocumentRoot = true
+      if (!activeHeadElement) {
+        for (const htmlChild of (child.children || []) as any[]) {
+          if (htmlChild.type === ELEMENT_NODE && String(htmlChild.name || '').toLowerCase() === 'head') {
+            activeHeadElement = htmlChild as ElementNode
+            break
+          }
+        }
       }
     }
-  })
+  }
 
   // First pass: find main element and collect document-level elements
   walkSync(doc, (node) => {
@@ -415,8 +433,15 @@ export function parseHtmlExtractSitemapMeta(html: string, options?: ParseHtmlExt
     }
   })
 
-  if (isBlocked || (canonicalHref && isCanonicalMismatch(canonicalHref, baseHref, options))) {
+  if (isBlocked) {
     return null
+  }
+  if (canonicalHref) {
+    const canonicalCheck = checkCanonicalMismatch(canonicalHref, baseHref, options)
+    if (canonicalCheck.mismatch) {
+      options.onCanonicalMismatch?.({ canonicalHref, expectedUrl: canonicalCheck.expectedUrl! })
+      return null
+    }
   }
 
   // Second pass: traverse search scope for content elements
