@@ -307,6 +307,17 @@ export async function globalSitemapSources() {
   return [...m.sources]
 }
 
+export async function prerenderExcludedPaths(): Promise<string[]> {
+  if (import.meta.prerender) {
+    const { readSourcesFromFilesystem } = await import('#sitemap-virtual/read-sources.mjs')
+    const excluded = await readSourcesFromFilesystem('prerender-exclusions.json')
+    if (Array.isArray(excluded))
+      return [...excluded]
+  }
+  const m = await import('#sitemap-virtual/global-sources.mjs')
+  return Array.isArray(m.excludedPaths) ? [...m.excludedPaths] : []
+}
+
 export async function childSitemapSources(definition: ModuleRuntimeConfig['sitemaps'][string]) {
   // Runtime-registered sitemaps (sitemap:sitemaps-resolved hook) carry their sources inline;
   // static definitions have sources stripped at build time and live in the virtual module.

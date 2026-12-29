@@ -10,10 +10,10 @@ import type {
 import { resolveSitePath } from 'nuxt-site-config/urls'
 import { useRuntimeConfig } from 'nuxt/server'
 import { withHttps } from 'ufo'
-import { logger, resolveI18nSitemapLocaleKey } from '../../../utils-pure'
+import { filterPrerenderExcludedUrls, logger, resolveI18nSitemapLocaleKey } from '../../../utils-pure'
 import { defineSitemapCachedFunction } from '../../cache'
 import { sortInPlace } from '../urlset/sort'
-import { childSitemapSources, globalSitemapSources, resolveSitemapSources } from '../urlset/sources'
+import { childSitemapSources, globalSitemapSources, prerenderExcludedPaths, resolveSitemapSources } from '../urlset/sources'
 import { parseChunkInfo, sliceUrlsForChunk } from '../utils/chunk'
 import { resolveSitemapEntries } from './entries'
 
@@ -60,13 +60,39 @@ export async function buildResolvedSitemapUrls(
       error: source.error || 'Unknown error',
     }))
 
+  const baseURL = useRuntimeConfig().app.baseURL || '/'
+  const excludedPaths = await prerenderExcludedPaths()
+  const appEntryCounts = new Map<unknown, number>()
+  if (excludedPaths.length) {
+    for (const source of sources) {
+      if (source.sourceType !== 'app')
+        continue
+      for (const u of source.urls)
+        appEntryCounts.set(u, (appEntryCounts.get(u) || 0) + 1)
+    }
+  }
+
   const resolvedCtx: SitemapInputCtx = {
     urls: sources.flatMap(s => s.urls),
     sitemapName: matchName,
     event: resolvers.event,
   }
   await nitro?.hooks.callHook('sitemap:input', resolvedCtx)
-  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, resolvedCtx.urls, { autoI18n, isI18nMapped }, resolvers, useRuntimeConfig().app.baseURL)
+  // Mark entries from user sources (`sitemap.urls`, user `sources`, `sitemap:input` additions)
+  // so prerender canonical/meta exclusions only filter app-discovered entries.
+  const entriesInput = excludedPaths.length
+    ? resolvedCtx.urls.map((u) => {
+        const remainingApp = appEntryCounts.get(u) || 0
+        if (remainingApp > 0) {
+          appEntryCounts.set(u, remainingApp - 1)
+          return u
+        }
+        return typeof u === 'string'
+          ? { loc: u, _userProvided: true }
+          : { ...u, _userProvided: true }
+      })
+    : resolvedCtx.urls
+  const enhancedUrls = resolveSitemapEntries(effectiveSitemap, entriesInput, { autoI18n, isI18nMapped }, resolvers, baseURL)
 
   const localeSitemapKeys = isI18nMapped && autoI18n ? autoI18n.locales.map(l => l._sitemap) : []
   if (isMultiSitemap) {
@@ -97,7 +123,7 @@ export async function buildResolvedSitemapUrls(
   }
 
   const matchedLocaleSitemap = isI18nMapped ? resolveI18nSitemapLocaleKey(matchName, localeSitemapKeys) : null
-  const filteredUrls = enhancedUrls.filter((e) => {
+  const scopedUrls = enhancedUrls.filter((e) => {
     if (e._sitemap === false)
       return false
     if (isMultiSitemap && e._sitemap && matchName) {
@@ -112,6 +138,9 @@ export async function buildResolvedSitemapUrls(
     }
     return true
   })
+  const filteredUrls = excludedPaths.length
+    ? filterPrerenderExcludedUrls(scopedUrls, excludedPaths, baseURL)
+    : scopedUrls
 
   const urls = sortEntries ? sortInPlace(filteredUrls) : filteredUrls
   return { urls, failedSources }

@@ -21,6 +21,7 @@ export {
   parseSitemapXmlStream,
 } from './legacySitemap.ts'
 export { parseHtmlExtractSitemapMeta } from './parseHtmlExtractSitemapMeta.ts'
+export type { ParseHtmlExtractSitemapMetaOptions } from './parseHtmlExtractSitemapMeta.ts'
 export { createSitemapReader } from 'sitemapd'
 export type {
   SitemapDocumentLoader,

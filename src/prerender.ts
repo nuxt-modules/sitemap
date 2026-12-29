@@ -11,8 +11,9 @@ import { MessageChannel, Worker } from 'node:worker_threads'
 import { useNuxt } from '@nuxt/kit'
 import { colors } from 'consola/utils'
 import { defu } from 'defu'
-import { withSiteUrl } from 'nuxt-site-config/kit'
-import { withBase } from 'ufo'
+import { getSiteConfigStack, withSiteUrl } from 'nuxt-site-config/kit'
+import { resolveSitePath } from 'nuxt-site-config/urls'
+import { withBase, withHttps } from 'ufo'
 import { splitForLocales } from './runtime/utils-pure.ts'
 import { isNuxtGenerate } from './utils-internal/kit.ts'
 import { parseHtmlExtractSitemapMeta } from './utils/parseHtmlExtractSitemapMeta.ts'
@@ -34,9 +35,127 @@ export function includesSitemapRoot(sitemapName: string, routes: string[]) {
 }
 
 const NuxtRedirectHtmlRegex = /<!DOCTYPE html><html><head><meta http-equiv="refresh" content="0; url=([^"]+)"><\/head><\/html>/ // eslint-disable-line regexp/no-unused-capturing-group
+const HTTP_PROTOCOL_RE = /^https?:\/\//i
+const UNRELIABLE_SITE_URL_CONTEXTS = new Set(['vendorEnv', 'system', 'nitro:init'])
 
-export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
-  const { runtimeConfig: options, logger, generateGlobalSources, generateChildSources, prerenderSitemap } = _options
+function isLocalhostHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return lower === 'localhost'
+    || lower.endsWith('.localhost')
+    || lower === '127.0.0.1'
+    || lower === '0.0.0.0'
+    || lower === '[::1]'
+    || lower === '::1'
+}
+
+function isReliableCanonicalSiteUrl(siteUrl?: string, siteUrlContext?: string): boolean {
+  if (!siteUrl || (siteUrlContext && UNRELIABLE_SITE_URL_CONTEXTS.has(siteUrlContext)))
+    return false
+  try {
+    const parsed = new URL(HTTP_PROTOCOL_RE.test(siteUrl) ? siteUrl : withHttps(siteUrl))
+    return !isLocalhostHostname(parsed.hostname)
+  }
+  catch {
+    return false
+  }
+}
+
+function toOrigin(domainOrUrl: string): string | undefined {
+  try {
+    return new URL(HTTP_PROTOCOL_RE.test(domainOrUrl) ? domainOrUrl : withHttps(domainOrUrl)).origin
+  }
+  catch {
+    return undefined
+  }
+}
+
+export function formatCanonicalMismatchSummary(mismatches: Array<{ route: string, canonical: string }>): string {
+  const sample = mismatches.slice(0, 3).map(m => `\`${m.route}\` -> \`${m.canonical}\``).join(', ')
+  const extra = mismatches.length > 3 ? ` (+${mismatches.length - 3} more)` : ''
+  const count = mismatches.length
+  return `Excluded ${count} prerendered route${count === 1 ? '' : 's'} with non-matching canonical URL${count === 1 ? '' : 's'}: ${sample}${extra}.`
+}
+
+export function resolvePrerenderCanonicalTarget(
+  route: { route: string, _sitemap?: unknown },
+  context: {
+    siteUrl?: string
+    siteUrlContext?: string
+    trailingSlash?: boolean
+    baseURL?: string
+    autoI18n?: ModuleRuntimeConfig['autoI18n']
+    localeCodes?: Set<string>
+  },
+): { canonicalUrl: string, allowedOrigins?: string[] } {
+  const loc = typeof route._sitemap === 'object' && route._sitemap !== null && 'loc' in route._sitemap
+    ? (route._sitemap as { loc?: unknown }).loc
+    : undefined
+  const targetPath = typeof loc === 'string' && loc ? loc : route.route
+  if (HTTP_PROTOCOL_RE.test(targetPath))
+    return { canonicalUrl: targetPath }
+
+  const base = context.baseURL || '/'
+  if (context.autoI18n?.multiDomainLocales) {
+    // Multi-domain routes have no single build-time host: return a relative path
+    // with the configured domain origins so canonical parity accepts those hosts
+    // while still rejecting unrelated external hosts.
+    const canonicalUrl = resolveSitePath(targetPath, {
+      absolute: false,
+      siteUrl: '',
+      trailingSlash: context.trailingSlash,
+      base,
+      withBase: true,
+    })
+    const origins = new Set<string>()
+    const addLocaleDomains = (locale: ModuleRuntimeConfig['autoI18n'] extends infer T ? T extends { locales: (infer L)[] } ? L : never : never) => {
+      for (const domain of [...(locale.domains || []), ...(locale.defaultForDomains || []), ...(locale.domain ? [locale.domain] : [])]) {
+        const origin = toOrigin(domain)
+        if (origin)
+          origins.add(origin)
+      }
+    }
+    const matchedCode = context.localeCodes ? splitForLocales(targetPath, context.localeCodes)[0] : null
+    const matchedLocale = matchedCode ? context.autoI18n.locales.find(l => l.code === matchedCode) : undefined
+    if (matchedLocale)
+      addLocaleDomains(matchedLocale)
+    if (origins.size === 0) {
+      for (const locale of context.autoI18n.locales)
+        addLocaleDomains(locale)
+    }
+    return origins.size > 0 ? { canonicalUrl, allowedOrigins: Array.from(origins) } : { canonicalUrl }
+  }
+
+  let localeDomain: string | undefined
+  if (context.autoI18n?.differentDomains && context.localeCodes) {
+    const [matchedLocale] = splitForLocales(targetPath, context.localeCodes)
+    const locale = matchedLocale || context.autoI18n.defaultLocale
+    localeDomain = context.autoI18n.locales.find(l => l.code === locale)?.domain
+  }
+  const hasReliableSiteUrl = isReliableCanonicalSiteUrl(context.siteUrl, context.siteUrlContext)
+  if (!localeDomain && !hasReliableSiteUrl) {
+    return {
+      canonicalUrl: resolveSitePath(targetPath, {
+        absolute: false,
+        siteUrl: '',
+        trailingSlash: context.trailingSlash,
+        base,
+        withBase: true,
+      }),
+    }
+  }
+  return {
+    canonicalUrl: resolveSitePath(targetPath, {
+      absolute: true,
+      siteUrl: localeDomain ? withHttps(localeDomain) : context.siteUrl!,
+      trailingSlash: context.trailingSlash,
+      base,
+      withBase: true,
+    }),
+  }
+}
+
+export function setupPrerenderHandler(_options: { runtimeConfig: ModuleRuntimeConfig, logger: Pick<ConsolaInstance, 'info'>, generateGlobalSources: () => Promise<any>, generateChildSources: () => Promise<any>, generatePrerenderExclusions: () => Promise<string[]>, prerenderSitemap: boolean }, nuxt: Nuxt = useNuxt()) {
+  const { runtimeConfig: options, logger, generateGlobalSources, generateChildSources, generatePrerenderExclusions, prerenderSitemap } = _options
   nuxt.options.nitro.prerender = nuxt.options.nitro.prerender || {}
   nuxt.options.nitro.prerender.routes = nuxt.options.nitro.prerender.routes || []
   const shouldExtractPrerenderMeta = !!(nuxt.options.nitro.prerender.routes.length && nuxt.options.nitro.prerender.crawlLinks)
@@ -92,16 +211,42 @@ export async function readSourcesFromFilesystem(filename) {
     await Promise.all([
       rm(join(runtimeAssetsPath, 'global-sources.json'), { force: true }),
       rm(join(runtimeAssetsPath, 'child-sources.json'), { force: true }),
+      rm(join(runtimeAssetsPath, 'prerender-exclusions.json'), { force: true }),
     ])
+    const canonicalMismatches: Array<{ route: string, canonical: string }> = []
     nitro.hooks.hook('prerender:generate', async (route) => {
       const html = route.contents
       // extract alternatives from the html
       if (!route.fileName?.endsWith('.html') || !html || ['/200.html', '/404.html'].includes(route.route))
         return
+      const siteConfig = getSiteConfigStack(nuxt).get({ debug: true })
+      const canonicalContext = {
+        siteUrl: siteConfig.url,
+        siteUrlContext: siteConfig._context?.url,
+        trailingSlash: siteConfig.trailingSlash,
+        baseURL: nuxt.options.app.baseURL,
+        autoI18n: options.autoI18n,
+        localeCodes,
+      }
+      const { canonicalUrl, allowedOrigins } = resolvePrerenderCanonicalTarget(route, canonicalContext)
+      const buildExcludedEntry = () => {
+        const customLoc = typeof route._sitemap === 'object' && route._sitemap !== null && typeof route._sitemap.loc === 'string'
+          ? route._sitemap.loc
+          : undefined
+        const routeCanonicalUrl = customLoc && customLoc !== route.route
+          ? resolvePrerenderCanonicalTarget({ route: route.route }, canonicalContext).canonicalUrl
+          : canonicalUrl
+        const actualRouteLoc = HTTP_PROTOCOL_RE.test(routeCanonicalUrl) ? routeCanonicalUrl : route.route
+        return {
+          loc: actualRouteLoc,
+          _sitemap: false as const,
+          ...(customLoc && customLoc !== actualRouteLoc ? { _excludedLocs: [customLoc] } : {}),
+        }
+      }
       // ignore redirects: mark explicitly excluded so the module's missing-`_sitemap`
       // fallback (`r._sitemap || { loc }`) doesn't resurface redirect routes (#624)
       if (NuxtRedirectHtmlRegex.test(html)) {
-        route._sitemap = { loc: route.route, _sitemap: false }
+        route._sitemap = buildExcludedEntry()
         return
       }
 
@@ -114,6 +259,13 @@ export async function readSourcesFromFilesystem(filename) {
         // based on i18n config instead of extracting from HTML (which can be incomplete)
         // when autoI18n is explicitly disabled, don't extract alternatives from HTML at all
         alternatives: !options.autoI18n && !options.hasDisabledAutoI18n,
+        route: route.route,
+        canonicalUrl,
+        allowedOrigins,
+        trailingSlash: siteConfig.trailingSlash,
+        onCanonicalMismatch({ canonicalHref }) {
+          canonicalMismatches.push({ route: route.route, canonical: canonicalHref })
+        },
         resolveUrl(s) {
           // if the match is relative
           return s.startsWith('/') ? withSiteUrl(s) : s
@@ -122,10 +274,7 @@ export async function readSourcesFromFilesystem(filename) {
 
       // skip if route is blocked from indexing
       if (extractedMeta === null) {
-        route._sitemap = {
-          loc: route.route,
-          _sitemap: false,
-        }
+        route._sitemap = buildExcludedEntry()
         return
       }
 
@@ -149,6 +298,9 @@ export async function readSourcesFromFilesystem(filename) {
       route._sitemap = defu(extractedMeta, route._sitemap) as SitemapUrl
     })
     nitro.hooks.hook('prerender:done', async () => {
+      if (canonicalMismatches.length > 0) {
+        logger.info(formatCanonicalMismatchSummary(canonicalMismatches))
+      }
       // the sitemap is rendered at runtime instead: the source handoff files are
       // only read while prerendering, so with no sitemap routes prerendered there
       // is nothing to write and nothing to render (#675)
@@ -156,11 +308,13 @@ export async function readSourcesFromFilesystem(filename) {
         return
       const globalSources = await generateGlobalSources()
       const childSources = await generateChildSources()
+      const prerenderExclusions = await generatePrerenderExclusions()
 
       // Write to filesystem for prerender consumption
       await mkdir(runtimeAssetsPath, { recursive: true })
       await writeFile(join(runtimeAssetsPath, 'global-sources.json'), JSON.stringify(globalSources))
       await writeFile(join(runtimeAssetsPath, 'child-sources.json'), JSON.stringify(childSources))
+      await writeFile(join(runtimeAssetsPath, 'prerender-exclusions.json'), JSON.stringify(prerenderExclusions))
 
       const sitemapEntry = options.isMultiSitemap
         ? '/sitemap_index.xml' // this route adds prerender hints for child sitemaps

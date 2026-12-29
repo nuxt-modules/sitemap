@@ -7,8 +7,8 @@ import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { importModule, resolveModule, useNuxt } from '@nuxt/kit'
 import { defu } from 'defu'
-import { withBase, withHttps } from 'ufo'
-import { createPathFilter, robotsBlocksIndexing } from '../runtime/utils-pure.ts'
+import { joinURL, parseURL, withBase, withHttps, withLeadingSlash, withoutTrailingSlash } from 'ufo'
+import { createPathFilter, matchesExcludedTarget, normalizeExcludedTarget, robotsBlocksIndexing } from '../runtime/utils-pure.ts'
 import { expandCompactLocaleRoute } from './i18n.ts'
 
 export async function resolveUrls(urls: Required<SitemapDefinition>['urls'], ctx: { logger: Pick<ConsolaInstance, 'error'>, path: string }): Promise<SitemapUrlInput[]> {
@@ -344,4 +344,195 @@ export function resolveExcludedAppSources(
       excluded.push(source as AppSourceContext)
   }
   return excluded
+}
+
+function normalizeRoutePath(raw: string): string {
+  const pathname = parseURL(raw).pathname || '/'
+  return withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+}
+
+/**
+ * Filter static app source URLs against routes excluded during prerendering
+ * (redirects, robots/googlebot noindex, or non-canonical pages).
+ * Preserves `_i18nTransform` seeds until locale expansion and matches on
+ * normalized URL identity (including query string and origin when known).
+ */
+export function filterExcludedSourceUrls<T extends SitemapUrlInput>(
+  urls: T[],
+  excludedPaths: ReadonlySet<string>,
+  baseURL?: string,
+): T[] {
+  if (!excludedPaths.size || !urls.length)
+    return urls
+  const excludedByPathWithSearch = new Map<string, ReturnType<typeof normalizeExcludedTarget>[]>()
+  for (const path of excludedPaths) {
+    if (!path)
+      continue
+    const target = normalizeExcludedTarget(path, baseURL)
+    const bucket = excludedByPathWithSearch.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      excludedByPathWithSearch.set(target.pathWithSearch, [target])
+  }
+  if (!excludedByPathWithSearch.size)
+    return urls
+  return urls.filter((entry) => {
+    if (typeof entry === 'object' && entry._i18nTransform)
+      return true
+    const loc = typeof entry === 'string' ? entry : entry.loc
+    if (!loc)
+      return true
+    const candidate = normalizeExcludedTarget(loc, baseURL)
+    const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
+    if (!matching)
+      return true
+    return !matching.some(target => matchesExcludedTarget(candidate, target))
+  })
+}
+
+/**
+ * Collect normalized exclusion targets from prerendered routes marked `_sitemap: false`,
+ * keeping both the actual prerendered URL and any custom `_sitemap.loc`.
+ */
+export function collectPrerenderExcludedPaths(
+  routes: Array<{ route: string, _sitemap?: unknown }>,
+): Set<string> {
+  const excluded = new Set<string>()
+  for (const r of routes) {
+    if (typeof r._sitemap !== 'object' || r._sitemap === null)
+      continue
+    const meta = r._sitemap as { _sitemap?: unknown, loc?: unknown, _excludedLocs?: unknown }
+    if (meta._sitemap !== false)
+      continue
+    if (typeof meta.loc === 'string' && meta.loc)
+      excluded.add(meta.loc)
+    else if (r.route)
+      excluded.add(r.route)
+    if (Array.isArray(meta._excludedLocs)) {
+      for (const extra of meta._excludedLocs) {
+        if (typeof extra === 'string' && extra)
+          excluded.add(extra)
+      }
+    }
+  }
+  return excluded
+}
+
+/**
+ * Find static page routes omitted because `i18n.pages` auto-excluded `nuxt:pages`.
+ */
+export function findDroppedI18nPageRoutes(
+  pageSource: SitemapUrlInput[],
+  i18nPageUrls: SitemapUrlInput[],
+  options?: {
+    pages?: Record<string, Record<string, string | false>>
+    strategy?: 'no_prefix' | 'prefix_except_default' | 'prefix' | 'prefix_and_default'
+    multiDomainLocales?: boolean
+    locales?: Array<{ code: string, domains?: string[], defaultForDomains?: string[] }>
+  },
+): string[] {
+  const covered = new Set<string>()
+  const addPath = (raw: string | undefined) => {
+    if (!raw)
+      return
+    covered.add(normalizeRoutePath(raw))
+  }
+  for (const entry of i18nPageUrls) {
+    if (typeof entry === 'string') {
+      addPath(entry)
+      continue
+    }
+    addPath(entry.loc)
+    for (const alt of entry.alternatives || []) {
+      if (typeof alt.href === 'string')
+        addPath(alt.href)
+    }
+  }
+  if (options?.pages) {
+    // Ignore routes explicitly disabled (`false`) in `i18n.pages` so intentional exclusions never warn.
+    for (const [pageKey, pageLocales] of Object.entries(options.pages)) {
+      const defaultPagePath = pageKey === 'index' ? '/' : withLeadingSlash(pageKey.replace(/\/index$/, ''))
+      const entries = Object.entries(pageLocales)
+      const allDisabled = entries.length > 0 && entries.every(([, val]) => val === false)
+      if (allDisabled)
+        addPath(defaultPagePath)
+      for (const [localeCode, customPath] of entries) {
+        if (customPath !== false)
+          continue
+        if (options.strategy !== 'prefix')
+          addPath(defaultPagePath)
+        if (options.strategy !== 'no_prefix')
+          addPath(joinURL('/', localeCode, defaultPagePath))
+      }
+    }
+  }
+  // Only multiDomainLocales with a prefixing strategy emits single-locale transform seeds
+  // instead of concrete per-locale URLs, so expand raw mappings only in that mode.
+  if (options?.pages && options.multiDomainLocales && options.strategy !== 'no_prefix') {
+    const localeByCode = options.locales ? new Map(options.locales.map(l => [l.code, l])) : undefined
+    const hasExplicitDefaults = !!options.locales?.some(l => l.defaultForDomains !== undefined)
+    for (const pageLocales of Object.values(options.pages)) {
+      for (const [localeCode, customPath] of Object.entries(pageLocales)) {
+        if (typeof customPath !== 'string' || customPath.includes('['))
+          continue
+        const locale = localeByCode?.get(localeCode)
+        if (localeByCode && !locale)
+          continue
+        const canBeDefault = options.strategy !== 'prefix'
+          && (!hasExplicitDefaults || !!locale?.defaultForDomains?.length)
+        if (canBeDefault)
+          addPath(customPath)
+        const allDomains = locale?.domains || []
+        const defaultDomains = locale?.defaultForDomains || []
+        const onlyDefaultEverywhere = options.strategy === 'prefix_except_default'
+          && allDomains.length > 0
+          && allDomains.every(d => defaultDomains.includes(d))
+        if (!onlyDefaultEverywhere)
+          addPath(joinURL('/', localeCode, customPath))
+      }
+    }
+  }
+  const dropped: string[] = []
+  const seen = new Set<string>()
+  for (const entry of pageSource) {
+    const loc = typeof entry === 'string' ? entry : entry.loc
+    if (!loc)
+      continue
+    const normalized = normalizeRoutePath(loc)
+    if (covered.has(normalized) || seen.has(normalized))
+      continue
+    seen.add(normalized)
+    dropped.push(loc)
+  }
+  return dropped
+}
+
+export function formatI18nPagesDropWarning(i18nModule: string, droppedRoutes: string[]): string {
+  const sample = droppedRoutes.slice(0, 3).map(r => `\`${r}\``).join(', ')
+  const extra = droppedRoutes.length > 3 ? ` (+${droppedRoutes.length - 3} more)` : ''
+  const count = droppedRoutes.length
+  return `\`${i18nModule}\` \`pages\` config excludes the \`nuxt:pages\` sitemap source, omitting ${count} page route${count === 1 ? '' : 's'} (${sample}${extra}). Add them to \`i18n.pages\` or \`sitemap.urls\` to include them.`
+}
+
+/**
+ * Only warn about missing `defineSitemapSchema()` when zero public `page`
+ * collections opted in. If the user already opted at least one page collection
+ * in, omitting other page collections (e.g. partials or drafts) is intentional.
+ */
+export function resolveMissingContentSitemapSchemaCollections(
+  collectionsWithSchema: ReadonlySet<string>,
+  collectionsWithoutSchema: ReadonlySet<string>,
+): string[] {
+  if (collectionsWithSchema.size > 0 || collectionsWithoutSchema.size === 0)
+    return []
+  return Array.from(collectionsWithoutSchema)
+}
+
+export function formatMissingContentSitemapSchemaWarning(collectionNames: string[]): string {
+  if (collectionNames.length === 1) {
+    return `@nuxt/content page collection \`${collectionNames[0]}\` has no \`sitemap\` schema field, so its pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to its schema to include them. See https://nuxtseo.com/sitemap/guides/content`
+  }
+  const names = collectionNames.map(name => `\`${name}\``).join(', ')
+  return `@nuxt/content page collections (${names}) have no \`sitemap\` schema field, so their pages are omitted from the sitemap. Add \`sitemap: defineSitemapSchema()\` to a collection schema to include it. See https://nuxtseo.com/sitemap/guides/content`
 }

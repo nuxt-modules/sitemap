@@ -3,7 +3,7 @@ import type { AlternativeEntry, AutoI18nConfig, FilterInput } from './types'
 import { createDefu } from 'defu'
 import { computeLocaleAlternates, resolveLocaleFromRoute } from 'nuxtseo-shared/i18n-runtime'
 import { createFilter, createModuleLogger } from 'nuxtseo-shared/utils'
-import { joinURL, parseURL, withHttps, withLeadingSlash, withoutBase } from 'ufo'
+import { joinURL, parseURL, withHttps, withLeadingSlash, withoutBase, withoutTrailingSlash } from 'ufo'
 
 export { createFilter, type CreateFilterOptions } from 'nuxtseo-shared/utils'
 
@@ -204,4 +204,114 @@ export function robotsBlocksIndexing(robots: unknown): boolean {
   if (typeof robots !== 'string')
     return false
   return robots.split(',').some(directive => ROBOTS_BLOCKING_DIRECTIVES.has(directive.trim().toLowerCase()))
+}
+
+export interface NormalizedExcludedTarget {
+  origin?: string
+  pathWithSearch: string
+}
+
+function normalizeSortedSearch(search: string): string {
+  if (!search || search === '?')
+    return ''
+  const params = new URLSearchParams(search)
+  params.sort()
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
+
+export function normalizeExcludedTarget(raw: string, baseURL?: string): NormalizedExcludedTarget {
+  const parsed = parseURL(raw)
+  let origin: string | undefined
+  if (parsed.protocol && parsed.host) {
+    try {
+      origin = new URL(raw).origin
+    }
+    catch {
+      origin = `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}`
+    }
+  }
+  let pathname = parsed.pathname || '/'
+  if (baseURL && baseURL !== '/')
+    pathname = withoutBase(pathname, baseURL)
+  const normalizedPath = withoutTrailingSlash(withLeadingSlash(pathname)) || '/'
+  const search = normalizeSortedSearch(parsed.search || '')
+  return { origin, pathWithSearch: `${normalizedPath}${search}` }
+}
+
+export function matchesExcludedTarget(entry: NormalizedExcludedTarget, excluded: NormalizedExcludedTarget): boolean {
+  if (entry.pathWithSearch !== excluded.pathWithSearch)
+    return false
+  if (excluded.origin && entry.origin)
+    return entry.origin === excluded.origin
+  return true
+}
+
+/**
+ * Filter resolved sitemap entries against routes excluded during prerendering
+ * (redirects, robots/googlebot noindex, or non-canonical pages).
+ * Preserves explicit user-provided entries (`_userProvided`), query-string
+ * variants (e.g. `/catalog?page=1`), and distinct origins, and prunes excluded
+ * URLs from sibling `alternatives` (hreflang links).
+ */
+export function filterPrerenderExcludedUrls<T extends { loc: string, _path?: { pathname?: string, search?: string } | null, alternatives?: AlternativeEntry[], _userProvided?: boolean }>(
+  entries: T[],
+  excludedPaths: Iterable<string>,
+  baseURL?: string,
+): T[] {
+  const excludedByPathWithSearch = new Map<string, NormalizedExcludedTarget[]>()
+  for (const path of excludedPaths) {
+    if (!path)
+      continue
+    const target = normalizeExcludedTarget(path, baseURL)
+    const bucket = excludedByPathWithSearch.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      excludedByPathWithSearch.set(target.pathWithSearch, [target])
+  }
+  if (!excludedByPathWithSearch.size)
+    return entries
+
+  const preservedUserTargets = new Map<string, NormalizedExcludedTarget[]>()
+  for (const entry of entries) {
+    if (!entry._userProvided)
+      continue
+    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
+    if (!raw)
+      continue
+    const target = normalizeExcludedTarget(raw, baseURL)
+    const bucket = preservedUserTargets.get(target.pathWithSearch)
+    if (bucket)
+      bucket.push(target)
+    else
+      preservedUserTargets.set(target.pathWithSearch, [target])
+  }
+
+  const isExcluded = (raw: string, respectUserOverride = false): boolean => {
+    const candidate = normalizeExcludedTarget(raw, baseURL)
+    if (respectUserOverride) {
+      const preserved = preservedUserTargets.get(candidate.pathWithSearch)
+      if (preserved?.some(target => matchesExcludedTarget(candidate, target)))
+        return false
+    }
+    const matching = excludedByPathWithSearch.get(candidate.pathWithSearch)
+    return !!matching && matching.some(target => matchesExcludedTarget(candidate, target))
+  }
+
+  const result: T[] = []
+  for (const entry of entries) {
+    const raw = entry.loc || (entry._path ? `${entry._path.pathname || '/'}${entry._path.search || ''}` : '')
+    if (!entry._userProvided && raw && isExcluded(raw))
+      continue
+    if (entry.alternatives?.length) {
+      const prunedAlternatives = entry.alternatives.filter(alt => !alt.href || !isExcluded(String(alt.href), true))
+      if (prunedAlternatives.length !== entry.alternatives.length) {
+        result.push({ ...entry, alternatives: prunedAlternatives })
+        continue
+      }
+    }
+    result.push(entry)
+  }
+  return result
 }

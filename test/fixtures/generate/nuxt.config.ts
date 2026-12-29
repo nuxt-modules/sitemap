@@ -14,6 +14,9 @@ export default defineNuxtConfig({
     '/foo-redirect': {
       redirect: '/foo',
     },
+    '/non-canonical': {
+      headers: { 'x-test': '1' },
+    },
     '/sub/page': {
       sitemap: {
         changefreq: 'weekly',
@@ -35,7 +38,7 @@ export default defineNuxtConfig({
     },
     prerender: {
       crawlLinks: true,
-      routes: ['/', '/about', '/noindex', '/hidden', '/sub/page', '/private/one', '/private/public', '/dynamic/public', '/optional', '/optional/one', '/repeated/one/two', '/mixed/prefix-one', '/numeric/42', '/nested/private/one'],
+      routes: ['/', '/about', '/noindex', '/googlebot-noindex', '/non-canonical', '/hidden', '/sub/page', '/private/one', '/private/public', '/dynamic/public', '/optional', '/optional/one', '/repeated/one/two', '/mixed/prefix-one', '/numeric/42', '/nested/private/one'],
     },
   },
 

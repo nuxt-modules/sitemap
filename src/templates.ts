@@ -77,6 +77,7 @@ declare module '#sitemap-virtual/global-sources.mjs' {
   import type { SitemapSourceBase, SitemapSourceResolved } from '#sitemap/types'
 
   export const sources: (SitemapSourceBase | SitemapSourceResolved)[]
+  export const excludedPaths: string[]
 }
 
 declare module '#sitemap-virtual/child-sources.mjs' {

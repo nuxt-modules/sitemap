@@ -51,7 +51,21 @@ import {
   splitPathForI18nLocales,
 } from './utils-internal/i18n.ts'
 import { createNitroPromise, getNuxtModuleOptions, isNuxtGenerate, resolveContentProvider, resolveNitroPreset, setupContentRuntime } from './utils-internal/kit.ts'
-import { convertNuxtPagesToSitemapEntries, generateExtraRoutesFromNuxtConfig, needsRootChunkMiddleware, resolveExcludedAppSources, resolveIgnoredMultiSitemapKeys, resolvePageMetaExcludedPaths, resolveUrls } from './utils-internal/nuxtSitemap.ts'
+import {
+  collectPrerenderExcludedPaths,
+  convertNuxtPagesToSitemapEntries,
+  filterExcludedSourceUrls,
+  findDroppedI18nPageRoutes,
+  formatI18nPagesDropWarning,
+  formatMissingContentSitemapSchemaWarning,
+  generateExtraRoutesFromNuxtConfig,
+  needsRootChunkMiddleware,
+  resolveExcludedAppSources,
+  resolveIgnoredMultiSitemapKeys,
+  resolveMissingContentSitemapSchemaCollections,
+  resolvePageMetaExcludedPaths,
+  resolveUrls,
+} from './utils-internal/nuxtSitemap.ts'
 import { hasDataSitemapIgnore, isAriaHidden, isIgnoredSitemapImage } from './utils/parseHtmlExtractSitemapMeta.ts'
 
 declare global {
@@ -251,6 +265,8 @@ export default defineNuxtModule<ModuleOptions>({
     const hasDisabledAutoI18n = typeof config.autoI18n === 'boolean' && !config.autoI18n
     let normalisedLocales: AutoI18nConfig['locales'] = []
     let usingI18nPages = false
+    let autoExcludedNuxtPagesForI18n = false
+    let warnedI18nPagesDrop = false
     const i18nModule = ['@nuxtjs/i18n', 'nuxt-i18n-micro'].find(s => hasNuxtModule(s))
     if (i18nModule) {
       const i18nVersion = await getNuxtModuleVersion(i18nModule)
@@ -324,8 +340,10 @@ export default defineNuxtModule<ModuleOptions>({
         }
         appGlobalSources.push(i18nPagesSources)
         // pages will be wrong
-        if (Array.isArray(config.excludeAppSources))
+        if (Array.isArray(config.excludeAppSources) && !config.excludeAppSources.includes('nuxt:pages')) {
           config.excludeAppSources.push('nuxt:pages')
+          autoExcludedNuxtPagesForI18n = true
+        }
       }
       else {
         if (!normalisedLocales.length)
@@ -531,6 +549,9 @@ export default defineNuxtModule<ModuleOptions>({
       logger.warn('Nuxt Content v2 is not supported, so its pages are not in the sitemap. Upgrade to Nuxt Content v3.')
     const isComarkContent = contentProvider._tag === 'Comark'
     const nuxtV3Collections = new Set<string>()
+    const publicPageCollectionsWithSitemapSchema = new Set<string>()
+    const publicPageCollectionsWithoutSitemapSchema = new Set<string>()
+    let warnedMissingContentSitemapSchema = false
     setupContentRuntime(contentProvider, nuxt)
 
     // Both @nuxt/content v3 and comark-content fire this hook with the same context
@@ -548,6 +569,12 @@ export default defineNuxtModule<ModuleOptions>({
             path: string
           } & Record<string, any>
           nuxtV3Collections.add(ctx.collection.name)
+          if (options.requireCollectionField && ctx.collection.type === 'page' && !ctx.collection.private && ctx.collection.name) {
+            if (ctx.collection.fields && 'sitemap' in ctx.collection.fields)
+              publicPageCollectionsWithSitemapSchema.add(ctx.collection.name)
+            else
+              publicPageCollectionsWithoutSitemapSchema.add(ctx.collection.name)
+          }
           // ignore .dot files and paths
           if (String(ctx.content.path).includes('/.')) {
             ctx.content.sitemap = null
@@ -980,7 +1007,8 @@ export default defineNuxtModule<ModuleOptions>({
         },
         autoI18n: !!resolvedAutoI18n,
       })
-      if (!pageSource.length) {
+      const hasStaticPages = pageSource.length > 0
+      if (!hasStaticPages) {
         pageSource.push(nuxt.options.app.baseURL || '/')
       }
       // Dedupe: remove pages that were prerendered (prerender data takes precedence)
@@ -1005,6 +1033,10 @@ export default defineNuxtModule<ModuleOptions>({
           prerenderUrlsFinal[i] = defu(entry, pageEntry) as typeof entry
         }
       }
+      const prerenderExcludedPaths = collectPrerenderExcludedPaths(
+        prerenderedRoutes.filter(isValidPrerenderRoute),
+      )
+      const filteredRouteRules = filterExcludedSourceUrls(routeRules, prerenderExcludedPaths, nuxt.options.app.baseURL)
       const dedupedPageSource = pageSource.filter((p) => {
         const path = typeof p === 'string' ? p : p.loc
         return !allPrerenderedPaths.has(path)
@@ -1022,6 +1054,92 @@ export default defineNuxtModule<ModuleOptions>({
         }
         resolvedConfigUrls = true
       }
+      if (isNuxtContentV3 && !warnedMissingContentSitemapSchema && !nuxt.options._prepare && excludedAppSources !== true) {
+        const contentSourceExcluded = Array.isArray(excludedAppSources)
+          && excludedAppSources.includes('@nuxt/content@v3:urls')
+        if (!contentSourceExcluded) {
+          const missingCollections = resolveMissingContentSitemapSchemaCollections(
+            publicPageCollectionsWithSitemapSchema,
+            publicPageCollectionsWithoutSitemapSchema,
+          )
+          if (missingCollections.length > 0) {
+            warnedMissingContentSitemapSchema = true
+            logger.warn(formatMissingContentSitemapSchemaWarning(missingCollections))
+          }
+        }
+      }
+      if (autoExcludedNuxtPagesForI18n && !warnedI18nPagesDrop && !nuxt.options._prepare && excludedAppSources !== true && hasStaticPages) {
+        const excludedAppSourceSet = new Set(Array.isArray(excludedAppSources) ? excludedAppSources : [])
+        const i18nPagesSourceExcluded = excludedAppSourceSet.has(`${i18nModule}:pages` as AppSourceContext)
+        const routeRulesSourceExcluded = excludedAppSourceSet.has('nuxt:route-rules')
+        const coveredUrls = [
+          ...appGlobalSources
+            .filter(s => !excludedAppSourceSet.has(s.context.name as AppSourceContext))
+            .flatMap(s => s.urls || []),
+          ...userGlobalSources.flatMap(s => (typeof s === 'object' && !Array.isArray(s) && s.urls) ? s.urls : []),
+          ...(routeRulesSourceExcluded ? [] : filteredRouteRules),
+        ]
+        const droppedRoutes = findDroppedI18nPageRoutes(
+          dedupedPageSource,
+          coveredUrls,
+          i18nPagesSourceExcluded
+            ? undefined
+            : {
+                pages: nuxtI18nConfig.pages as Record<string, Record<string, string | false>> | undefined,
+                strategy: nuxtI18nConfig.strategy as 'no_prefix' | 'prefix_except_default' | 'prefix' | 'prefix_and_default' | undefined,
+                multiDomainLocales: nuxtI18nConfig.multiDomainLocales,
+                locales: normalisedLocales,
+              },
+        )
+        if (droppedRoutes.length > 0) {
+          warnedI18nPagesDrop = true
+          logger.warn(formatI18nPagesDropWarning(i18nModule!, droppedRoutes))
+        }
+      }
+      const keptAppSources = excludedAppSources === true
+        ? []
+        : ([
+            ...appGlobalSources.map(source => source.urls?.length && prerenderExcludedPaths.size
+              ? { ...source, urls: filterExcludedSourceUrls(source.urls, prerenderExcludedPaths, nuxt.options.app.baseURL) }
+              : source),
+            {
+              context: {
+                name: 'nuxt:pages',
+                description: 'Generated from your static page files.',
+                tips: [
+                  'Can be disabled with `{ excludeAppSources: [\'nuxt:pages\'] }`.',
+                ],
+              },
+              urls: dedupedPageSource,
+            },
+            {
+              context: {
+                name: 'nuxt:route-rules',
+                description: 'Generated from your route rules config.',
+                tips: [
+                  'Can be disabled with `{ excludeAppSources: [\'nuxt:route-rules\'] }`.',
+                ],
+              },
+              urls: filteredRouteRules,
+            },
+            {
+              context: {
+                name: 'nuxt:prerender',
+                description: 'Generated at build time when prerendering.',
+                tips: [
+                  'Can be disabled with `{ excludeAppSources: [\'nuxt:prerender\'] }`.',
+                ],
+              },
+              urls: prerenderUrlsFinal,
+            },
+          ] as typeof appGlobalSources)
+            .filter(s =>
+              !(excludedAppSources as AppSourceContext[]).includes(s.context.name as AppSourceContext)
+              && (!!s.urls?.length || !!s.fetch))
+            .map((s) => {
+              s.sourceType = 'app'
+              return s
+            })
       const globalSources: SitemapSourceInput[] = [
         ...userGlobalSources.map((s) => {
           if (typeof s === 'string' || Array.isArray(s)) {
@@ -1033,50 +1151,15 @@ export default defineNuxtModule<ModuleOptions>({
           s.sourceType = 'user'
           return s
         }),
-        ...(excludedAppSources === true
-          ? []
-          : [
-              ...appGlobalSources,
-              {
-                context: {
-                  name: 'nuxt:pages',
-                  description: 'Generated from your static page files.',
-                  tips: [
-                    'Can be disabled with `{ excludeAppSources: [\'nuxt:pages\'] }`.',
-                  ],
-                },
-                urls: dedupedPageSource,
-              },
-              {
-                context: {
-                  name: 'nuxt:route-rules',
-                  description: 'Generated from your route rules config.',
-                  tips: [
-                    'Can be disabled with `{ excludeAppSources: [\'nuxt:route-rules\'] }`.',
-                  ],
-                },
-                urls: routeRules,
-              },
-              {
-                context: {
-                  name: 'nuxt:prerender',
-                  description: 'Generated at build time when prerendering.',
-                  tips: [
-                    'Can be disabled with `{ excludeAppSources: [\'nuxt:prerender\'] }`.',
-                  ],
-                },
-                urls: prerenderUrlsFinal,
-              },
-            ] as typeof appGlobalSources)
-          .filter(s =>
-            !(excludedAppSources as AppSourceContext[]).includes(s.context.name as AppSourceContext)
-            && (!!s.urls?.length || !!s.fetch))
-          .map((s) => {
-            s.sourceType = 'app'
-            return s
-          }),
+        ...keptAppSources,
       ]
       return globalSources
+    }
+
+    const generatePrerenderExclusions = async () => {
+      const nitro = await nitroPromise
+      const prerenderedRoutes = nitro._prerenderedRoutes || []
+      return Array.from(collectPrerenderExcludedPaths(prerenderedRoutes.filter(isValidPrerenderRoute)))
     }
 
     const extraSitemapModules = typeof config.sitemaps == 'object' ? Object.keys(config.sitemaps).filter(n => n !== 'index') : []
@@ -1133,14 +1216,17 @@ export async function readSourcesFromFilesystem() {
       // with NUXT_B1022 (#684). Sources are irrelevant during prepare, use
       // static stubs matching the runtime export shape.
       if (nuxt.options._prepare) {
-        nitroConfig.virtual['#sitemap-virtual/global-sources.mjs'] = `export const sources = []`
+        nitroConfig.virtual['#sitemap-virtual/global-sources.mjs'] = `export const sources = []\nexport const excludedPaths = []`
         nitroConfig.virtual['#sitemap-virtual/child-sources.mjs'] = `export const sources = {}`
         return
       }
 
       nitroConfig.virtual['#sitemap-virtual/global-sources.mjs'] = async () => {
-        const globalSources = await generateGlobalSources()
-        return `export const sources = ${JSON.stringify(globalSources, null, 4)}`
+        const [globalSources, excludedPaths] = await Promise.all([
+          generateGlobalSources(),
+          generatePrerenderExclusions(),
+        ])
+        return `export const sources = ${JSON.stringify(globalSources, null, 4)}\nexport const excludedPaths = ${JSON.stringify(excludedPaths)}`
       }
 
       nitroConfig.virtual![`#sitemap-virtual/child-sources.mjs`] = async () => {
@@ -1166,7 +1252,7 @@ export async function readSourcesFromFilesystem() {
       lazy: true,
     })
 
-    setupPrerenderHandler({ runtimeConfig, logger, generateGlobalSources, generateChildSources, prerenderSitemap })
+    setupPrerenderHandler({ runtimeConfig, logger, generateGlobalSources, generateChildSources, generatePrerenderExclusions, prerenderSitemap })
 
     // suggest zeroRuntime when no dynamic sources detected
     if (!config.zeroRuntime && !nuxt.options.dev && !nuxt.options._prepare) {

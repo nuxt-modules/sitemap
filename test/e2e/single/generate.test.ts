@@ -25,8 +25,11 @@ describe.skipIf(process.env.CI)('generate', () => {
     await new Promise(resolve => setTimeout(resolve, 1000))
 
     const sitemap = (await readFile(resolve(rootDir, '.output/public/sitemap.xml'), 'utf-8')).replace(/lastmod>(.*?)</g, 'lastmod><')
-    // verify /noindex is not in the sitemap
+    // verify /noindex, /googlebot-noindex, and /non-canonical are not in the sitemap
     expect(sitemap).not.toContain('/noindex')
+    expect(sitemap).not.toContain('/googlebot-noindex')
+    expect(sitemap).not.toContain('/non-canonical')
+    expect(sitemap).toContain('<loc>https://nuxtseo.com/crawled</loc>')
     // definePageMeta({ sitemap: false }) excludes a prerendered page
     expect(sitemap).not.toContain('/hidden')
     expect(sitemap).not.toContain('/private/one')
